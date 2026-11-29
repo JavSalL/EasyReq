@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import {
-  HelpCircle, FolderGit2, FileText, Users, BookOpen, Shield, Sparkles, Keyboard, ChevronRight, ChevronDown
+  HelpCircle, FolderGit2, FileText, Users, BookOpen, Shield, Sparkles, Keyboard, KeyRound, ChevronRight, ChevronDown
 } from 'lucide-react';
 import { tarjeta } from '@/components/ui/estilos';
 import PageHeader from '@/components/ui/PageHeader';
@@ -39,13 +39,23 @@ const SECCIONES = [
     icono: Sparkles,
     titulo: 'Generación con IA',
     puntos: [
-      'Dentro del formulario de un requerimiento, describe la funcionalidad y presiona "Generar".',
-      'La IA redacta el enunciado siguiendo el patrón seleccionado; revísalo antes de guardar.',
-      'En «Varios requerimientos», marca las propuestas que quieres registrar. «Aprobar todos» marca todas, «Quitar selección» las desmarca y la casilla de un área marca ese módulo completo, incluidas las propuestas que los filtros ocultan.',
+      'Elige qué API usar en el menú desplegable de la tarjeta «Generar con IA» (si aún no tienes una, pulsa «Configurar mi API» ahí mismo o abre «Mis APIs de IA» en tu perfil).',
+      'Describe la funcionalidad y presiona «Generar»; la IA redacta el enunciado siguiendo el patrón seleccionado y con tus propios tokens.',
+      'En «Varios requerimientos», marca las propuestas que quieres registrar. Si la API elegida alcanza su límite durante el proceso, cambia de API en el desplegable y pulsa «Reanudar con la API seleccionada» para continuar sin perder lo generado.',
       'Los filtros por prioridad, tipo y posibles duplicados solo cambian lo que ves: no borran lo que ya marcaste. Con filtros activos, «Seleccionar filtrados» marca solo lo visible y el contador muestra cuántos van seleccionados sobre el total.',
       'El botón de registrar indica cuántos se procesarán y pide confirmación; solo se registran los seleccionados, y quedan pendientes de la aprobación de su líder.',
       'Lo generado con IA se registra con la modalidad «Generado con IA» puesta sola, para que se distinga de lo escrito a mano.',
       'Un requerimiento generado con IA sigue el mismo camino: también espera la aprobación de su líder.',
+    ],
+  },
+  {
+    icono: KeyRound,
+    titulo: 'Mis APIs de IA (BYOK)',
+    puntos: [
+      'EasyReq ya no usa una llave compartida: cada persona conecta sus propias APIs desde el menú de su avatar → «Mis APIs de IA» o desde «Generar con IA».',
+      'Puedes registrar varias llaves de Google Gemini, OpenAI o Anthropic (Claude), ponerles un nombre descriptivo (ej. «Gemini Personal», «OpenAI Proyecto») y marcar una como predeterminada.',
+      'La llave se valida en vivo al guardarla y se cifra en el servidor: nunca se envía de vuelta al navegador (solo verás una máscara como AIza••••7x9Q).',
+      'Cada API lleva el conteo real de llamadas y tokens usados en el día. Opcionalmente puedes fijar una meta diaria de tokens para recibir avisos preventivos al 80 % y al 100 %.',
     ],
   },
   {
@@ -88,6 +98,7 @@ const PERMISOS: Array<[string, string]> = [
   ['Corregir o borrar comentarios', 'Corregir: su autor. Borrar: su autor, o el creador del proyecto en los comentarios de cualquiera. El creador no puede corregir los ajenos'],
   ['Editar un equipo, invitar miembros y cambiar roles', 'Los líderes del equipo'],
   ['Editar o eliminar patrones y modelos', 'Nadie por ahora. Se pueden copiar y crear nuevos'],
+  ['Registrar y administrar llaves de API de IA', 'Cada usuario gestiona únicamente sus propias llaves privadas'],
 ];
 
 const FAQS = [
@@ -113,7 +124,15 @@ const FAQS = [
   },
   {
     pregunta: '¿Cómo funcionan los proyectos, equipos y roles?',
-    respuesta: 'Los proyectos agrupan requerimientos. Cada proyecto tiene miembros (los agrega su creador desde la pestaña “Miembros”) y se divide en equipos armados con esos miembros, cada uno con sus roles (por ejemplo, líder, analista). Los equipos se gestionan desde la pestaña “Equipos”, y las invitaciones que recibas para unirte a un equipo aparecen en la campana de la barra superior.',
+    respuesta: 'Los proyectos agrupan requerimientos y participan mediante equipos globales vinculados (no tienen miembros sueltos). Cada equipo se administra globalmente en «Equipos» y, al vincularlo a un proyecto, puedes ajustar roles y miembros locales sin alterar la plantilla global. Las invitaciones para unirte a un equipo aparecen en la campana de la barra superior.',
+  },
+  {
+    pregunta: '¿Cómo configuro mis propias APIs de IA y qué proveedores se aceptan?',
+    respuesta: 'Haz clic en tu avatar arriba a la derecha → «Mis APIs de IA» (o en el botón «Configurar mi API» dentro de «Generar con IA»). Pulsa «Agregar API», escribe un nombre para identificarla, elige el proveedor (Google Gemini, OpenAI o Anthropic Claude), selecciona el modelo y pega tu llave. EasyReq verifica la conexión antes de guardarla y la almacena cifrada; nadie más puede verla ni usar tus tokens.',
+  },
+  {
+    pregunta: '¿Cómo sé si llegué al límite de tokens o cuota de mi API y qué puedo hacer?',
+    respuesta: 'Si tu proveedor devuelve un límite de cuota o ritmo, EasyReq marca la API con un aviso de cuota agotada o ritmo limitado tanto en el desplegable como en «Mis APIs de IA». Además, puedes configurar un aviso diario de tokens al crear o editar cada API para recibir alertas al 80 % y al 100 % de tu presupuesto. Si ocurre durante una generación por áreas, simplemente elige otra API en el desplegable y pulsa «Reanudar con la API seleccionada» para continuar sin perder lo avanzado.',
   },
   {
     pregunta: '¿Por qué mi requerimiento no aparece en el flujo normal todavía?',
