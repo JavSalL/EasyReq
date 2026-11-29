@@ -271,7 +271,7 @@ export function TextoConSintaxis({
           <mark
             key={idx}
             title={`${seg.etiqueta}: ${seg.texto}`}
-            className={`px-[3px] -mx-[3px] py-px rounded-[3px] box-decoration-clone font-normal transition-opacity ${
+            className={`px-0.75 -mx-0.75 py-px rounded-[3px] box-decoration-clone font-normal transition-opacity ${
               esEnfocado ? estilos.marcaEnfocada : estilos.marca
             } ${atenuado ? 'opacity-35' : ''}`}
           >
@@ -371,7 +371,7 @@ export function DesgloseSintaxis({ texto, elementos, patron, mapaTonos }: Desglo
               <span className={`size-2 rounded-full shrink-0 ${estilos.punto}`} aria-hidden />
               <span className={estilos.etiqueta}>{item.etiqueta}:</span>
             </dt>
-            <dd className="text-ink-muted leading-snug break-words">{item.texto}</dd>
+            <dd className="text-ink-muted leading-snug wrap-break-word">{item.texto}</dd>
           </React.Fragment>
         );
       })}
@@ -440,7 +440,7 @@ export function EditorEnunciadoConSintaxis({
         <div
           ref={fondoRef}
           aria-hidden
-          className={`${className} absolute inset-0 overflow-hidden whitespace-pre-wrap break-words border-transparent bg-transparent pointer-events-none`}
+          className={`${className} absolute inset-0 overflow-hidden whitespace-pre-wrap wrap-break-word border-transparent bg-transparent pointer-events-none`}
           style={{ color: 'transparent' }}
         >
           {segmentos.length > 0
@@ -448,7 +448,7 @@ export function EditorEnunciadoConSintaxis({
                 seg.tipo === 'texto' ? (
                   <span key={i}>{seg.texto}</span>
                 ) : (
-                  <mark key={i} className={`${ESTILOS_TONO[seg.tono].marca} rounded-[2px]`} style={{ color: 'transparent' }}>
+                  <mark key={i} className={`${ESTILOS_TONO[seg.tono].marca} rounded-xs`} style={{ color: 'transparent' }}>
                     {seg.texto}
                   </mark>
                 )
