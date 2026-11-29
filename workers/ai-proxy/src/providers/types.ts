@@ -20,12 +20,12 @@ export const CATALOGO_PROVEEDORES: Record<ProveedorIA, InfoProveedorIA> = {
   gemini: {
     id: 'gemini',
     nombre: 'Google Gemini',
-    modeloPorDefecto: 'gemini-2.5-flash',
+    modeloPorDefecto: 'gemini-3.5-flash-lite',
     modelosSugeridos: [
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
       'gemini-2.5-flash',
-      'gemini-2.5-flash-lite',
       'gemini-2.5-pro',
-      'gemini-2.0-flash',
     ],
     soportaEmbeddings: true,
     soportaPdf: true,
@@ -118,7 +118,7 @@ export interface RespuestaProveedor {
 export interface AIProviderAdapter {
   readonly id: ProveedorIA;
   readonly soportaEmbeddings: boolean;
-  validarKey(apiKey: string): Promise<void>;
+  validarKey(apiKey: string, modelo?: string): Promise<void>;
   generar(
     prompt: string,
     apiKey: string,

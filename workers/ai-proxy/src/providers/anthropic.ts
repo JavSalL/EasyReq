@@ -36,7 +36,12 @@ function extraerRateLimit(headers: Headers): RateLimitProveedor | undefined {
   return { tokensRestantes, tokensLimite, peticionesRestantes, peticionesLimite };
 }
 
-function clasificarErrorAnthropic(status: number, detail: string, headers: Headers): ProviderApiError {
+function clasificarErrorAnthropic(
+  status: number,
+  detail: string,
+  headers: Headers,
+  modelo?: string
+): ProviderApiError {
   let type = '';
   let message = '';
   try {
@@ -62,9 +67,10 @@ function clasificarErrorAnthropic(status: number, detail: string, headers: Heade
   }
 
   if (status === 404 || type === 'not_found_error') {
+    const sufijo = modelo ? ` «${modelo}»` : '';
     return new ProviderApiError(
       'MODEL_NOT_FOUND',
-      'El modelo de Claude configurado no está disponible para tu API key.'
+      `El modelo de Claude${sufijo} no está disponible para tu API key. Edita tu API en «Mis APIs de IA» y elige otro modelo.`
     );
   }
 
@@ -101,8 +107,11 @@ export class AnthropicAdapter implements AIProviderAdapter {
   readonly id = 'anthropic' as const;
   readonly soportaEmbeddings = false;
 
-  async validarKey(apiKey: string): Promise<void> {
-    const res = await fetch('https://api.anthropic.com/v1/models?limit=1', {
+  async validarKey(apiKey: string, modelo?: string): Promise<void> {
+    const url = modelo
+      ? `https://api.anthropic.com/v1/models/${encodeURIComponent(modelo)}`
+      : 'https://api.anthropic.com/v1/models?limit=1';
+    const res = await fetch(url, {
       method: 'GET',
       headers: {
         'x-api-key': apiKey,
@@ -111,7 +120,7 @@ export class AnthropicAdapter implements AIProviderAdapter {
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
-      throw clasificarErrorAnthropic(res.status, detail, res.headers);
+      throw clasificarErrorAnthropic(res.status, detail, res.headers, modelo);
     }
   }
 
@@ -172,7 +181,7 @@ export class AnthropicAdapter implements AIProviderAdapter {
 
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
-      throw clasificarErrorAnthropic(res.status, detail, res.headers);
+      throw clasificarErrorAnthropic(res.status, detail, res.headers, modelo);
     }
 
     const data = (await res.json()) as {

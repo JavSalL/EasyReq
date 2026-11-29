@@ -42,7 +42,12 @@ function extraerRateLimit(headers: Headers): RateLimitProveedor | undefined {
   return { tokensRestantes, tokensLimite, peticionesRestantes, peticionesLimite };
 }
 
-function clasificarErrorOpenAI(status: number, detail: string, headers: Headers): ProviderApiError {
+function clasificarErrorOpenAI(
+  status: number,
+  detail: string,
+  headers: Headers,
+  modelo?: string
+): ProviderApiError {
   let code = '';
   let type = '';
   let message = '';
@@ -63,9 +68,10 @@ function clasificarErrorOpenAI(status: number, detail: string, headers: Headers)
   }
 
   if (status === 404 || code === 'model_not_found') {
+    const sufijo = modelo ? ` «${modelo}»` : '';
     return new ProviderApiError(
       'MODEL_NOT_FOUND',
-      'El modelo configurado no está disponible para tu cuenta de OpenAI.'
+      `El modelo${sufijo} no está disponible para tu cuenta de OpenAI. Edita tu API en «Mis APIs de IA» y elige otro modelo.`
     );
   }
 
@@ -106,14 +112,17 @@ export class OpenAIAdapter implements AIProviderAdapter {
   readonly id = 'openai' as const;
   readonly soportaEmbeddings = true;
 
-  async validarKey(apiKey: string): Promise<void> {
-    const res = await fetch('https://api.openai.com/v1/models', {
+  async validarKey(apiKey: string, modelo?: string): Promise<void> {
+    const url = modelo
+      ? `https://api.openai.com/v1/models/${encodeURIComponent(modelo)}`
+      : 'https://api.openai.com/v1/models';
+    const res = await fetch(url, {
       method: 'GET',
       headers: { Authorization: `Bearer ${apiKey}` },
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
-      throw clasificarErrorOpenAI(res.status, detail, res.headers);
+      throw clasificarErrorOpenAI(res.status, detail, res.headers, modelo);
     }
   }
 
@@ -173,7 +182,7 @@ export class OpenAIAdapter implements AIProviderAdapter {
 
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
-      throw clasificarErrorOpenAI(res.status, detail, res.headers);
+      throw clasificarErrorOpenAI(res.status, detail, res.headers, modelo);
     }
 
     const data = (await res.json()) as {

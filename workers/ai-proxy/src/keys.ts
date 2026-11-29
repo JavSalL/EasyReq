@@ -300,8 +300,8 @@ export async function crearKeyUsuario(
     );
   }
 
-  // Validación en vivo contra el proveedor antes de guardar (sin gastar tokens de generación)
-  await obtenerAdaptador(proveedor).validarKey(apiKey);
+  // Validación en vivo contra el proveedor antes de guardar (key + modelo elegido, sin gastar tokens)
+  await obtenerAdaptador(proveedor).validarKey(apiKey, modelo);
 
   const { ciphertextB64, ivB64 } = await cifrarApiKey(apiKey, uid, secret);
   const id = crypto.randomUUID();
@@ -379,7 +379,7 @@ export async function actualizarKeyUsuario(
 
   if (patch.apiKey !== undefined && typeof patch.apiKey === 'string' && patch.apiKey.trim().length > 0) {
     const nuevaApiKey = validarFormatoApiKey(patch.apiKey);
-    await obtenerAdaptador(proveedor).validarKey(nuevaApiKey);
+    await obtenerAdaptador(proveedor).validarKey(nuevaApiKey, modelo);
     const { ciphertextB64, ivB64 } = await cifrarApiKey(nuevaApiKey, uid, secret);
     const nuevaMascara = enmascararApiKey(nuevaApiKey);
     stmts.push(
@@ -404,12 +404,16 @@ export async function actualizarKeyUsuario(
         )
     );
   } else {
+    if (modelo !== actual.modelo) {
+      const keyActual = await resolverKeyParaEjecucion(db, secret, uid, keyId);
+      await obtenerAdaptador(proveedor).validarKey(keyActual.apiKey, modelo);
+    }
     stmts.push(
       db
         .prepare(
           `UPDATE user_api_keys
            SET nombre = ?3, modelo = ?4, umbral_tokens_dia = ?5,
-               es_predeterminada = ?6
+               es_predeterminada = ?6${modelo !== actual.modelo ? ", ultimo_estado = 'ok', ultimo_error = NULL, ultimo_estado_at = NULL" : ''}
            WHERE id = ?1 AND uid = ?2`
         )
         .bind(
@@ -465,7 +469,7 @@ export async function probarKeyUsuario(
 ): Promise<ApiKeyResumen> {
   const key = await resolverKeyParaEjecucion(db, secret, uid, keyId);
   try {
-    await obtenerAdaptador(key.proveedor).validarKey(key.apiKey);
+    await obtenerAdaptador(key.proveedor).validarKey(key.apiKey, key.modelo);
     await marcarEstadoKey(db, key.id, 'ok', null);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'No se pudo validar la clave.';

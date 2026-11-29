@@ -11,7 +11,7 @@ import {
   type RespuestaProveedor,
 } from './types';
 
-function clasificarErrorGemini(status: number, detail: string): ProviderApiError {
+function clasificarErrorGemini(status: number, detail: string, modelo?: string): ProviderApiError {
   const d = detail.toLowerCase();
 
   if (
@@ -26,9 +26,10 @@ function clasificarErrorGemini(status: number, detail: string): ProviderApiError
   }
 
   if (status === 404 || (status === 400 && d.includes('model') && d.includes('not found'))) {
+    const sufijo = modelo ? ` «${modelo}»` : '';
     return new ProviderApiError(
       'MODEL_NOT_FOUND',
-      'El modelo configurado no está disponible para tu API key de Google Gemini.'
+      `El modelo${sufijo} no está disponible para tu API key de Google Gemini. Edita tu API en «Mis APIs de IA» y elige otro modelo (por ejemplo, gemini-3.5-flash-lite).`
     );
   }
 
@@ -73,17 +74,31 @@ export class GeminiAdapter implements AIProviderAdapter {
   readonly id = 'gemini' as const;
   readonly soportaEmbeddings = true;
 
-  async validarKey(apiKey: string): Promise<void> {
-    const res = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
-      {
-        method: 'GET',
-        headers: { 'x-goog-api-key': apiKey },
-      }
-    );
+  async validarKey(apiKey: string, modelo?: string): Promise<void> {
+    const url = modelo
+      ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}`
+      : 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1';
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { 'x-goog-api-key': apiKey },
+    });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
-      throw clasificarErrorGemini(res.status, detail);
+      throw clasificarErrorGemini(res.status, detail, modelo);
+    }
+    if (modelo) {
+      const info = (await res.json().catch(() => null)) as {
+        supportedGenerationMethods?: string[];
+      } | null;
+      if (
+        info?.supportedGenerationMethods &&
+        !info.supportedGenerationMethods.includes('generateContent')
+      ) {
+        throw new ProviderApiError(
+          'MODEL_NOT_FOUND',
+          `El modelo «${modelo}» no soporta generación de texto en Google Gemini. Elige otro modelo (por ejemplo, gemini-3.5-flash-lite).`
+        );
+      }
     }
   }
 
@@ -125,7 +140,7 @@ export class GeminiAdapter implements AIProviderAdapter {
 
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
-      throw clasificarErrorGemini(res.status, detail);
+      throw clasificarErrorGemini(res.status, detail, modelo);
     }
 
     const data = (await res.json()) as {
