@@ -16,7 +16,6 @@ import {
 import {
   buildAreaPrompt,
   buildCoberturaPrompt,
-  buildEvaluatePrompt,
   buildExtraerTextoPrompt,
   buildGenAreaPrompt,
   buildGenCoberturaPrompt,
@@ -32,7 +31,6 @@ import {
   esquemaUnico,
   ESTRICTEZ_POR_DEFECTO,
   interpretarCobertura,
-  interpretarEvaluacion,
   interpretarGeneracion,
   interpretarGeneracionMasiva,
   interpretarLoteArea,
@@ -620,16 +618,6 @@ const handleGenerationEmbed: Handler = (body) => {
   };
 };
 
-const handleEvaluate: Handler = (body) => {
-  const requirementText = requiredText(body.requirementText, 'requirementText');
-  const pattern = optionalPattern(body.pattern);
-
-  return async (ia) => {
-    const text = await runModel(buildEvaluatePrompt(requirementText, pattern), ia);
-    return interpretarEvaluacion(text);
-  };
-};
-
 const handleExtractText: Handler = (body) => {
   if (body.mimeType !== 'application/pdf') {
     throw new HttpError(400, 'INVALID_INPUT', 'Solo se puede extraer texto de archivos PDF.');
@@ -665,7 +653,6 @@ interface Ruta {
 const ROUTES: Record<string, Ruta> = {
   '/generate-single': { handler: handleGenerateSingle, job: 'ninguno' },
   '/generate-bulk': { handler: handleGenerateBulk, job: 'ninguno' },
-  '/evaluate': { handler: handleEvaluate, job: 'ninguno' },
   '/extract-text': { handler: handleExtractText, job: 'ninguno' },
   '/generation/plan': { handler: handleGenerationPlan, job: 'plan' },
   '/generation/area': { handler: handleGenerationArea, job: 'job', generaResultado: true },

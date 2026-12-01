@@ -66,7 +66,7 @@ export const NATURALEZAS_PROYECTO_INICIALES = [
 
 // ==========================================
 // SEEDING DE CATÁLOGOS BASE
-// (Replica el contenido original de supabase_migration_v3.sql)
+// (Siembra idempotente de catálogos iniciales en Firestore)
 // ==========================================
 let seedingPromise: Promise<void> | null = null;
 let asegurarAprobacionPromise: Promise<void> | null = null;

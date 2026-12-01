@@ -74,8 +74,7 @@ NEXT_PUBLIC_AI_API_URL=https://easyreq-ai.easy-req.workers.dev
 ### Endpoints de IA (aceptan `apiKeyId` opcional; si se omite, usan la predeterminada)
 - `POST /generate-single`
 - `POST /generate-bulk`
-- `POST /evaluate`
-- `POST /extract-pdf`
+- `POST /extract-text`
 - `POST /generation/plan`
 - `POST /generation/area`
 - `POST /generation/cobertura`

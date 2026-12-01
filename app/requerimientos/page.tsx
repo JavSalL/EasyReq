@@ -5,7 +5,6 @@ import toast from "react-hot-toast";
 import { accionConDeshacer } from '@/lib/deshacer';
 import { elementosSegunPatron, patronReconocible } from '@/lib/sintaxis-en-vivo';
 import { useAtajos } from '@/lib/use-atajos';
-import { avisoColaToast } from "@/lib/aviso-cola";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -1138,7 +1137,7 @@ export default function RequerimientosPage() {
 
     setIsAILoading(true);
     try {
-      const generated = await generateSingleRequirement(aiPrompt, opcionesIA(), avisoColaToast());
+      const generated = await generateSingleRequirement(aiPrompt, opcionesIA());
       if (generated && generated.valido === false) {
         // La IA no inventa: si el texto no da base, se explica qué falta y se conserva lo escrito
         toast.error(generated.motivo || 'No se pudo identificar qué debe hacer el sistema. Descríbelo con más detalle.');

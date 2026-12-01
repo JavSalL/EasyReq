@@ -47,7 +47,6 @@ import {
 } from '@/components/requerimientos/SintaxisRequerimiento';
 import { useEstadoSesion } from '@/lib/use-estado-sesion';
 import { useAtajos } from '@/lib/use-atajos';
-import { avisoColaToast } from '@/lib/aviso-cola';
 import { huellaContexto, UMBRAL_CONTEXTO_RESUMIDO } from '@/lib/contexto-ia';
 import { getResumenContexto, guardarResumenContexto } from '@/lib/services/contexto-service';
 import { btnPrimario, btnSecundario, btnSecundarioCompacto, btnIconoPeligro, campo } from '@/components/ui/estilos';
@@ -406,7 +405,7 @@ export function useGeneracionIterativa(proyectoId: string | null) {
     setPropuestas(null);
     setResultado(null);
     try {
-      const r = await generateBulkRequirements(userPrompt, opciones, avisoColaToast());
+      const r = await generateBulkRequirements(userPrompt, opciones);
       if (!r.valido || r.requerimientos.length === 0) {
         setFase('inactivo');
         setResultado({ estado: 'invalido', motivo: r.motivo || 'La IA no encontró requerimientos que respalden el pedido. Detállalo más o agrega contexto al proyecto.' });
