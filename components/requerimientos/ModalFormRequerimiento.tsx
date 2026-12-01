@@ -991,7 +991,7 @@ export default function ModalFormRequerimiento({
                   // Enter genera; Shift+Enter hace un salto de línea; Ctrl+Enter sigue guardando el formulario
                   if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
                     e.preventDefault();
-                    handleAIGenerate();
+                    void handleAIGenerate();
                   }
                 }}
                 className="block w-full px-4 pt-3.5 pb-2 bg-transparent text-base text-ink placeholder:text-ink-subtle resize-none focus:outline-none"
