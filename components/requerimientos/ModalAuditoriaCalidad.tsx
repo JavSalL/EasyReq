@@ -66,6 +66,15 @@ const CLASE_SEVERIDAD: Record<SeveridadHallazgo, string> = {
 const ORDEN_SEVERIDAD: Record<SeveridadHallazgo, number> = { alta: 0, media: 1, baja: 2 };
 const TAMANO_LOTE = 150;
 
+function valoresUnicosOrdenados(
+  lista: RequerimientoAuditableUI[],
+  selector: (r: RequerimientoAuditableUI) => string | undefined
+): string[] {
+  return [...new Set(lista.map((r) => selector(r)?.trim()).filter((v): v is string => Boolean(v)))].sort(
+    (a, b) => a.localeCompare(b)
+  );
+}
+
 export default function ModalAuditoriaCalidad({
   open,
   onClose,
@@ -99,17 +108,17 @@ export default function ModalAuditoriaCalidad({
   }, [open]);
 
   const modulosDisponibles = useMemo(
-    () => [...new Set(requerimientos.map((r) => r.modulo?.trim()).filter((m): m is string => Boolean(m)))].sort(),
+    () => valoresUnicosOrdenados(requerimientos, (r) => r.modulo),
     [requerimientos]
   );
 
   const estadosDisponibles = useMemo(
-    () => [...new Set(requerimientos.map((r) => r.estado?.trim()).filter((e): e is string => Boolean(e)))].sort(),
+    () => valoresUnicosOrdenados(requerimientos, (r) => r.estado),
     [requerimientos]
   );
 
   const tiposDisponibles = useMemo(
-    () => [...new Set(requerimientos.map((r) => r.tipo?.trim()).filter((t): t is string => Boolean(t)))].sort(),
+    () => valoresUnicosOrdenados(requerimientos, (r) => r.tipo),
     [requerimientos]
   );
 
@@ -240,53 +249,52 @@ export default function ModalAuditoriaCalidad({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <select
-              aria-label="Filtrar por módulo"
-              disabled={ejecutando}
-              value={filtroModulo}
-              onChange={(e) => setFiltroModulo(e.target.value)}
-              className={campo}
-            >
-              <option value="todos">Todos los módulos</option>
-              {modulosDisponibles.map((m) => (
-                <option key={m} value={m}>
-                  Módulo: {m}
-                </option>
-              ))}
-              {requerimientos.some((r) => !r.modulo?.trim()) && (
-                <option value="__sin__">Sin módulo</option>
-              )}
-            </select>
-
-            <select
-              aria-label="Filtrar por estado"
-              disabled={ejecutando}
-              value={filtroEstado}
-              onChange={(e) => setFiltroEstado(e.target.value)}
-              className={campo}
-            >
-              <option value="todos">Todos los estados</option>
-              {estadosDisponibles.map((est) => (
-                <option key={est} value={est}>
-                  Estado: {est}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="Filtrar por tipo"
-              disabled={ejecutando}
-              value={filtroTipoReq}
-              onChange={(e) => setFiltroTipoReq(e.target.value)}
-              className={campo}
-            >
-              <option value="todos">Todos los tipos</option>
-              {tiposDisponibles.map((t) => (
-                <option key={t} value={t}>
-                  Tipo: {t}
-                </option>
-              ))}
-            </select>
+            {[
+              {
+                label: 'Filtrar por módulo',
+                value: filtroModulo,
+                onChange: setFiltroModulo,
+                todas: 'Todos los módulos',
+                prefijo: 'Módulo',
+                opciones: modulosDisponibles,
+                incluirSinModulo: requerimientos.some((r) => !r.modulo?.trim()),
+              },
+              {
+                label: 'Filtrar por estado',
+                value: filtroEstado,
+                onChange: setFiltroEstado,
+                todas: 'Todos los estados',
+                prefijo: 'Estado',
+                opciones: estadosDisponibles,
+                incluirSinModulo: false,
+              },
+              {
+                label: 'Filtrar por tipo',
+                value: filtroTipoReq,
+                onChange: setFiltroTipoReq,
+                todas: 'Todos los tipos',
+                prefijo: 'Tipo',
+                opciones: tiposDisponibles,
+                incluirSinModulo: false,
+              },
+            ].map((f) => (
+              <select
+                key={f.label}
+                aria-label={f.label}
+                disabled={ejecutando}
+                value={f.value}
+                onChange={(e) => f.onChange(e.target.value)}
+                className={campo}
+              >
+                <option value="todos">{f.todas}</option>
+                {f.opciones.map((op) => (
+                  <option key={op} value={op}>
+                    {f.prefijo}: {op}
+                  </option>
+                ))}
+                {f.incluirSinModulo && <option value="__sin__">Sin módulo</option>}
+              </select>
+            ))}
           </div>
 
           {listaSeleccionada.length > TAMANO_LOTE && (
@@ -364,11 +372,11 @@ export default function ModalAuditoriaCalidad({
                 </div>
 
                 <ul className="space-y-3">
-                  {hallazgosVisibles.map((h: HallazgoAuditoria, idx: number) => {
+                  {hallazgosVisibles.map((h: HallazgoAuditoria) => {
                     const primerEditable = h.codigos.find((c) => puedeEditarCodigo(c));
                     return (
                       <li
-                        key={`${h.tipo}-${idx}`}
+                        key={`${h.tipo}-${h.titulo}-${h.codigos.join(',')}`}
                         className="rounded-ui border border-line bg-surface p-4 space-y-2.5"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
