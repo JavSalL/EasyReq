@@ -5,37 +5,24 @@
   "compatibility_date": "2025-09-01",
   "observability": { "enabled": true },
 
-  // Variables no secretas. La key de Gemini NO va aquí:
-  //   npx wrangler secret put GEMINI_API_KEY
+  // Variables no secretas. El secreto maestro de cifrado de API keys NO va aquí:
+  //   npx wrangler secret put API_KEYS_SECRET
   "vars": {
     "FIREBASE_PROJECT_ID": "easy-req",
     "ALLOWED_ORIGINS": "https://easy-req.web.app,https://easy-req.firebaseapp.com,http://localhost:3000",
-    "GEMINI_MODEL": "gemini-3.5-flash-lite",
-    "DAILY_LIMIT": "50",
-    // Generaciones completas (iterativas) por usuario y día; cada una cuenta como 1 uso de DAILY_LIMIT.
-    "DAILY_JOB_LIMIT": "3",
-    "REQUIRE_EMAIL_VERIFIED": "false",
-    // Límite global de la plataforma (KAN-43), común a todos los usuarios. VALORES PROVISIONALES:
-    // confirmar el nivel del proyecto de Google y sus límites en AI Studio y dejar estos por debajo.
-    // Vaciar una variable ("") quita ese tope; el registro de tokens sigue funcionando.
-    "GLOBAL_RPM": "12",
-    "GLOBAL_TPM": "200000",
-    "GLOBAL_RPD": "900",
-    // Parte de cada tope reservada a las generaciones individuales (los lotes no la usan).
-    "GLOBAL_RESERVA_INDIVIDUAL": "0.2"
+    "REQUIRE_EMAIL_VERIFIED": "false"
   },
 
-  // Límite de ráfagas por usuario: 10 peticiones por minuto (period solo admite 10 o 60).
+  // Límite HTTP anti-abuso (no limita el consumo de tokens de cada proveedor, que depende de la API del usuario).
   "ratelimits": [
     {
       "name": "USER_LIMITER",
       "namespace_id": "1001",
-      "simple": { "limit": 10, "period": 60 }
+      "simple": { "limit": 120, "period": 60 }
     }
   ],
 
-  // Cuota diaria por usuario. Reemplaza database_id con el valor que imprime:
-  //   npx wrangler d1 create easyreq-ai-quota
+  // Bóveda cifrada de API keys por usuario y continuidad de jobs iterativos.
   "d1_databases": [
     {
       "binding": "DB",

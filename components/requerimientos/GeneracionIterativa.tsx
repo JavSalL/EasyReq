@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleDashed, Copy, Loader2, Map as MapaIcono, Plus, Search, SlidersHorizontal, Square, X, XCircle
+  AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleDashed, Copy, Loader2, Map as MapaIcono, Play, Plus, Search, SlidersHorizontal, Square, X, XCircle
 } from 'lucide-react';
 import {
   AIError,
@@ -10,6 +10,7 @@ import {
   generateBulkRequirements,
   marcaDesdeCoincidencia,
   runIterativeGeneration,
+  type AIErrorCode,
   type AlcanceGeneracion,
   type AreaGeneracion,
   type Estrictez,
@@ -83,6 +84,13 @@ export interface OpcionesGuardadas {
   ejemplos?: string[];
   contexto?: string;
   alcance: AlcanceGeneracion | 'auto';
+  apiKeyId?: string;
+}
+
+export interface ResultadoGuardado {
+  estado: ResultadoIterativo['estado'] | 'rapida';
+  motivo?: string;
+  codigoError?: AIErrorCode;
 }
 
 export interface EstadoGeneracionGuardada {
@@ -91,7 +99,7 @@ export interface EstadoGeneracionGuardada {
   areasPlan: AreaGeneracion[];
   progreso: ProgresoGeneracion | null;
   propuestas: PropuestaRevisable[] | null;
-  resultado: { estado: ResultadoIterativo['estado'] | 'rapida'; motivo?: string } | null;
+  resultado: ResultadoGuardado | null;
   userPrompt: string;
   opciones: OpcionesGuardadas;
   creadoEn?: number;
@@ -173,10 +181,10 @@ export function useGeneracionIterativa(proyectoId: string | null) {
   const [areasPlan, setAreasPlan] = useState<AreaGeneracion[]>([]);
   const [progreso, setProgreso] = useState<ProgresoGeneracion | null>(null);
   const [propuestas, setPropuestas] = useState<PropuestaRevisable[] | null>(null);
-  const [resultado, setResultado] = useState<{ estado: ResultadoIterativo['estado'] | 'rapida'; motivo?: string } | null>(null);
+  const [resultado, setResultado] = useState<ResultadoGuardado | null>(null);
   const [patronUsado, setPatronUsado] = useState<string | undefined>(undefined);
   // Datos de la última corrida iniciada: se guardan para poder reanudar tras una recarga sin
-  // volver a pedir el plan ni gastar otro uso diario.
+  // volver a pedir el plan ni empezar desde cero.
   const promptRef = useRef<string>('');
   const opcionesRef = useRef<OpcionesGuardadas>({ alcance: 'auto' });
   const creadoEnRef = useRef<number>(0);
@@ -332,7 +340,8 @@ export function useGeneracionIterativa(proyectoId: string | null) {
     creadoEnRef.current = Date.now();
     opcionesRef.current = {
       pattern: opciones.pattern, tipo: opciones.tipo, estrictez: opciones.estrictez,
-      ejemplos: opciones.ejemplos, contexto: opciones.contexto, alcance: opciones.alcance ?? 'auto'
+      ejemplos: opciones.ejemplos, contexto: opciones.contexto, alcance: opciones.alcance ?? 'auto',
+      apiKeyId: opciones.apiKeyId
     };
     setPatronUsado(opciones.pattern);
     controladorRef.current?.abort();
@@ -377,7 +386,7 @@ export function useGeneracionIterativa(proyectoId: string | null) {
     } else {
       setFase('listo');
     }
-    setResultado({ estado: res.estado, motivo: res.motivo });
+    setResultado({ estado: res.estado, motivo: res.motivo, codigoError: res.codigoError });
     return res;
   }, [limpiarGuardado, proyectoId]);
 
@@ -427,8 +436,9 @@ export function useGeneracionIterativa(proyectoId: string | null) {
     } catch (err) {
       setFase('inactivo');
       const motivo = err instanceof AIError ? err.message : 'No se pudo conectar con el servicio de IA. Inténtalo de nuevo.';
-      setResultado({ estado: 'error', motivo });
-      return { cantidad: 0, motivo };
+      const codigoError = err instanceof AIError ? err.code : undefined;
+      setResultado({ estado: 'error', motivo, codigoError });
+      return { cantidad: 0, motivo, codigoError };
     }
   }, [limpiarGuardado]);
 
@@ -470,7 +480,8 @@ export function useGeneracionIterativa(proyectoId: string | null) {
     promptRef.current = userPrompt;
     opcionesRef.current = {
       pattern: opciones.pattern, tipo: opciones.tipo, estrictez: opciones.estrictez,
-      ejemplos: opciones.ejemplos, contexto: opciones.contexto, alcance: opciones.alcance
+      ejemplos: opciones.ejemplos, contexto: opciones.contexto, alcance: opciones.alcance,
+      apiKeyId: opciones.apiKeyId
     };
     setPatronUsado(opciones.pattern);
     ordenAreasRef.current = areasPlanActual.map(a => a.nombre);
@@ -512,7 +523,7 @@ export function useGeneracionIterativa(proyectoId: string | null) {
       if (res.codigoError === 'JOB_INVALID' && res.propuestas.length === 0) {
         limpiarGuardado();
       }
-      setResultado({ estado: res.estado, motivo: res.motivo });
+      setResultado({ estado: res.estado, motivo: res.motivo, codigoError: res.codigoError });
       if (res.propuestas.length === 0) {
         setPropuestas(null);
         setFase('inactivo');
@@ -526,12 +537,28 @@ export function useGeneracionIterativa(proyectoId: string | null) {
       setFase(tienePropuestas ? 'listo' : 'inactivo');
       if (!tienePropuestas) setPropuestas(null);
       const motivo = err instanceof AIError ? err.message : 'No se pudo reanudar la generación. Inténtalo de nuevo.';
-      setResultado({ estado: 'error', motivo });
-      return { estado: 'error', motivo, plan: planActual, propuestas: [] };
+      const codigoError = err instanceof AIError ? err.code : undefined;
+      setResultado({ estado: 'error', motivo, codigoError });
+      return { estado: 'error', motivo, codigoError, plan: planActual, propuestas: [] };
     }
   }, [plan, areasPlan, progreso, propuestas, limpiarGuardado]);
 
-  const confirmarPlan = useCallback((existentesParaReanudar?: RequerimientoExistente[]) => {
+  /**
+   * Reanuda una corrida detenida o con fallo de API/cuota usando la API indicada (conservando
+   * las propuestas ya generadas y el avance por áreas).
+   */
+  const reanudarConApi = useCallback(async (
+    existentes: RequerimientoExistente[] = [],
+    apiKeyId?: string
+  ): Promise<ResultadoIterativo> => {
+    const opcionesReanudar = {
+      ...opcionesRef.current,
+      apiKeyId: apiKeyId ?? opcionesRef.current.apiKeyId,
+    };
+    return continuar(promptRef.current, opcionesReanudar, existentes);
+  }, [continuar]);
+
+  const confirmarPlan = useCallback((existentesParaReanudar?: RequerimientoExistente[], apiKeyId?: string) => {
     const areas = areasPlan
       .map(a => ({ ...a, nombre: a.nombre.trim(), enfoque: a.enfoque.trim() }))
       .filter(a => a.nombre);
@@ -539,6 +566,9 @@ export function useGeneracionIterativa(proyectoId: string | null) {
     const unicas = areas.filter((a, i) => areas.findIndex(b => b.nombre.toLowerCase() === a.nombre.toLowerCase()) === i);
     if (unicas.length === 0) return false;
     ordenAreasRef.current = unicas.map(a => a.nombre);
+    if (apiKeyId !== undefined) {
+      opcionesRef.current = { ...opcionesRef.current, apiKeyId };
+    }
     setAreasPlan(unicas);
     setFase('generando');
     if (resolverPlanRef.current) {
@@ -607,7 +637,7 @@ export function useGeneracionIterativa(proyectoId: string | null) {
     fase, ocupado, plan, areasPlan, setAreasPlan, progreso, propuestas, setPropuestas, resultado,
     patronUsado,
     guardado, hayGuardado, aplicarGuardado, limpiarGuardado,
-    iniciar, iniciarRapida, continuar, confirmarPlan, cancelarPlan, detener, reiniciar, quitar
+    iniciar, iniciarRapida, continuar, reanudarConApi, confirmarPlan, cancelarPlan, detener, reiniciar, quitar
   };
 }
 
@@ -867,17 +897,28 @@ interface FiltrosPropuestas {
 
 const FILTROS_VACIOS: FiltrosPropuestas = { q: '', origen: 'todos', prioridad: 'todas', furps: 'todos', duplicados: 'todos' };
 
+const CODIGOS_ERROR_API_RECUPERABLES = new Set<AIErrorCode>([
+  'NO_API_KEY',
+  'KEY_NOT_FOUND',
+  'KEY_INVALID',
+  'KEY_RATE_LIMITED',
+  'KEY_QUOTA_EXCEEDED',
+  'MODEL_NOT_FOUND',
+]);
+
 interface PanelProps {
   gen: GeneracionIterativa;
   /** Nombre del tipo del catálogo con el que se registrará cada propuesta. */
   nombreTipo: (p: PropuestaRevisable) => string;
   /** Requerimientos existentes del proyecto (para reanudar desde un mapa restaurado). */
   existentes?: RequerimientoExistente[];
+  /** Identificador de la API BYOK actualmente elegida para confirmar mapa o reanudar. */
+  apiKeyId?: string;
   /** Mientras se registran, nada se puede editar. */
   bloqueado?: boolean;
 }
 
-export default function PanelGeneracionIterativa({ gen, nombreTipo, existentes, bloqueado }: PanelProps) {
+export default function PanelGeneracionIterativa({ gen, nombreTipo, existentes, apiKeyId, bloqueado }: PanelProps) {
   const { fase, plan, areasPlan, setAreasPlan, progreso, propuestas, setPropuestas, resultado, patronUsado } = gen;
   const [filtros, setFiltros] = useState<FiltrosPropuestas>(FILTROS_VACIOS);
   const [filtrosAbiertos, setFiltrosAbiertos] = useState(false);
@@ -1264,8 +1305,8 @@ export default function PanelGeneracionIterativa({ gen, nombreTipo, existentes, 
               <button type="button" onClick={gen.cancelarPlan} className={btnSecundario}>Cancelar</button>
               <button
                 type="button"
-                onClick={() => gen.confirmarPlan(existentes)}
-                disabled={!areasPlan.some(a => a.nombre.trim())}
+                onClick={() => gen.confirmarPlan(existentes, apiKeyId)}
+                disabled={!areasPlan.some(a => a.nombre.trim()) || !apiKeyId}
                 className={btnPrimario}
               >
                 Generar {areasPlan.filter(a => a.nombre.trim()).length} áreas
@@ -1273,7 +1314,7 @@ export default function PanelGeneracionIterativa({ gen, nombreTipo, existentes, 
             </div>
           </div>
           <p className="text-xs text-ink-subtle">
-            Toda la generación cuenta como un solo uso de IA del día. Puedes detenerla cuando quieras y conservar lo generado.
+            Cada llamada usa los tokens de la API seleccionada. Puedes detener la generación cuando quieras y conservar lo generado.
           </p>
         </section>
       )}
@@ -1332,10 +1373,27 @@ export default function PanelGeneracionIterativa({ gen, nombreTipo, existentes, 
       )}
 
       {aviso && (
-        <p className="flex items-start gap-2 text-xs text-ink-muted" role="status">
-          <AlertTriangle size={14} className="text-warning shrink-0 mt-px" aria-hidden />
-          {aviso}
-        </p>
+        <div className="rounded-ui border border-warning-line bg-warning-subtle/40 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink" role="status">
+          <p className="flex items-start gap-2 min-w-0">
+            <AlertTriangle size={14} className="text-warning shrink-0 mt-0.5" aria-hidden />
+            <span>{aviso}</span>
+          </p>
+          {plan &&
+            resultado?.estado === 'error' &&
+            resultado.codigoError &&
+            CODIGOS_ERROR_API_RECUPERABLES.has(resultado.codigoError) && (
+              <button
+                type="button"
+                onClick={() => void gen.reanudarConApi(existentes, apiKeyId)}
+                disabled={bloqueado || !apiKeyId}
+                className={`${btnSecundarioCompacto} shrink-0`}
+                title={!apiKeyId ? 'Elige primero una API de IA arriba' : 'Continuar desde donde se detuvo usando la API seleccionada'}
+              >
+                <Play size={12} aria-hidden />
+                Reanudar con la API seleccionada
+              </button>
+            )}
+        </div>
       )}
 
       {/* Paso 3: revisión de las propuestas */}

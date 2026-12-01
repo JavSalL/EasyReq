@@ -65,24 +65,27 @@ function asegurarTablaJobs(db: D1Database): Promise<void> {
 const inicioDelDia = () => `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
 
 /**
- * Crea un job si el usuario no superó `jobsDiarios` hoy. Solo cuentan las corridas que llegaron a
- * generar algo (`con_resultado`): abrir el mapa y cancelarlo, o una corrida que falló, no gasta
- * una de las del día (el uso de la cuota diaria general sí se consumió al planear). La cuenta y el
- * alta van en una sola sentencia, así dos peticiones a la vez no pueden colarse por el mismo hueco.
- * El plan cuenta como la primera llamada del job.
+ * Crea un job para la corrida iterativa del usuario.
+ * Si `jobsDiarios` es indefinido o <= 0, no aplica límite diario de corridas (modo BYOK).
  */
-export async function crearJob(db: D1Database, uid: string, jobsDiarios: number): Promise<string | null> {
+export async function crearJob(db: D1Database, uid: string, jobsDiarios?: number): Promise<string | null> {
   await asegurarTablaJobs(db);
   const id = crypto.randomUUID();
   const ahora = new Date().toISOString();
-  const resultado = await db
-    .prepare(
-      `INSERT INTO ai_jobs (id, uid, created_at, llamadas)
-       SELECT ?1, ?2, ?3, 1
-       WHERE (SELECT COUNT(*) FROM ai_jobs WHERE uid = ?2 AND created_at >= ?4 AND con_resultado = 1) < ?5`
-    )
-    .bind(id, uid, ahora, inicioDelDia(), jobsDiarios)
-    .run();
+  const resultado =
+    jobsDiarios && jobsDiarios > 0
+      ? await db
+          .prepare(
+            `INSERT INTO ai_jobs (id, uid, created_at, llamadas)
+             SELECT ?1, ?2, ?3, 1
+             WHERE (SELECT COUNT(*) FROM ai_jobs WHERE uid = ?2 AND created_at >= ?4 AND con_resultado = 1) < ?5`
+          )
+          .bind(id, uid, ahora, inicioDelDia(), jobsDiarios)
+          .run()
+      : await db
+          .prepare('INSERT INTO ai_jobs (id, uid, created_at, llamadas) VALUES (?1, ?2, ?3, 1)')
+          .bind(id, uid, ahora)
+          .run();
 
   // Limpieza de jobs viejos (no hace falta esperar a que termine para responder).
   if (resultado.meta.changes > 0) {

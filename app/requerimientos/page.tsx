@@ -100,6 +100,8 @@ import type { AlcanceGeneracion } from '@/lib/ai-actions';
 import { prepararRegistro } from '@/lib/seleccion-propuestas';
 import { irA, leerNavegacion, suscribirNavegacion, type VistaProyecto } from '@/lib/navegacion-proyecto';
 import { useCierreSeguro } from '@/lib/use-cierre-seguro';
+import { useMisApisIA } from '@/lib/services/ai-keys-service';
+import SelectorApiIA from '@/components/ia/SelectorApiIA';
 import { useEstadoSesion } from '@/lib/use-estado-sesion';
 import { fechaCompleta, fechaRelativa } from '@/lib/fechas';
 import { codigoDe, codigoRequerimiento, numeroDesdeBusqueda } from '@/lib/requerimientos';
@@ -403,6 +405,8 @@ export default function RequerimientosPage() {
   // el hook, que ahora recuerda el estado en sessionStorage por proyecto para no perderlo al
   // recargar; aquí solo se elige el alcance y se registran las elegidas.
   const gen = useGeneracionIterativa(proyectoId);
+  const apisIA = useMisApisIA();
+  const { seleccionarKey: seleccionarApiKey } = apisIA;
   const propuestas = gen.propuestas;
   const [alcanceIA, setAlcanceIA] = useState<AlcanceGeneracion | 'auto'>('auto');
   const [profundidad, setProfundidad] = useState<Profundidad>('completa');
@@ -715,7 +719,7 @@ export default function RequerimientosPage() {
     const restaurar = await confirmar({
       titulo: ibaEnMarcha ? '¿Reanudar la generación interrumpida?' : '¿Restaurar la generación previa?',
       mensaje: ibaEnMarcha
-        ? `La generación de requerimientos se interrumpió al recargar la página${cantPropuestas > 0 ? ` (llevaba ${cantPropuestas} propuestas)` : ''}. Puedes reanudarla desde el área en que quedó sin gastar otro uso diario de IA, o descartarla.`
+        ? `La generación de requerimientos se interrumpió al recargar la página${cantPropuestas > 0 ? ` (llevaba ${cantPropuestas} propuestas)` : ''}. Puedes reanudarla desde el área en que quedó sin volver a planificar las áreas, o descartarla.`
         : 'Hay un mapa de áreas y propuestas de esta sesión que aún no se han registrado. Puedes restaurarlos para continuar donde quedaste o descartarlos.',
       textoConfirmar: ibaEnMarcha ? 'Reanudar generación' : 'Restaurar',
       textoCancelar: 'Descartar'
@@ -738,6 +742,7 @@ export default function RequerimientosPage() {
     setAlcanceIA(datos.opciones.alcance);
     setEstrictez(datos.opciones.estrictez ?? ESTRICTEZ_POR_DEFECTO);
     setEjemplos(datos.opciones.ejemplos ?? []);
+    if (datos.opciones.apiKeyId) seleccionarApiKey(datos.opciones.apiKeyId);
     setFormData(construirFormInicial(datos.opciones));
     setIsModalOpen(true);
     void cargarContexto();
@@ -759,7 +764,7 @@ export default function RequerimientosPage() {
       });
     }
     return true;
-  }, [proyectoId, gen, confirmar, construirFormInicial, cargarContexto, existentesParaIA]);
+  }, [proyectoId, gen, confirmar, construirFormInicial, cargarContexto, existentesParaIA, seleccionarApiKey]);
 
   // Al cargar la página (p. ej. tras un refresh en mitad de la generación), si hay una sesión
   // guardada se ofrece inmediatamente restaurarla o descartarla sin esperar a pulsar "Nuevo requerimiento".
@@ -1100,7 +1105,8 @@ export default function RequerimientosPage() {
     tipo: tipoSeleccionado?.nombre,
     estrictez,
     ejemplos,
-    contexto: proyecto ? construirContextoIA(proyecto, archivosContexto, carpetasElegidas) : undefined
+    contexto: proyecto ? construirContextoIA(proyecto, archivosContexto, carpetasElegidas) : undefined,
+    apiKeyId: apisIA.keySeleccionadaId ?? undefined,
   });
 
   const idGeneradoConIA = () => modalidades.find(m => m.nombre_modalidad === MODALIDAD_GENERADO_IA)?.id;
@@ -1114,6 +1120,10 @@ export default function RequerimientosPage() {
     }
     // Enter en el campo de la IA no debe lanzar otra generación encima de la que está en marcha
     if (isAILoading || gen.ocupado) return;
+    if (!apisIA.keySeleccionadaId) {
+      toast.error('Configura o selecciona una de tus APIs de IA antes de generar.');
+      return;
+    }
     if (!aiPrompt.trim()) {
       toast.error(esMasivo ? 'Describe qué parte del sistema (o el sistema completo) quieres especificar' : 'Describe la funcionalidad para generar el requerimiento');
       return;
@@ -2637,7 +2647,15 @@ export default function RequerimientosPage() {
                 Generar con IA
               </label>
 
-              <div className="rounded-ui border border-line-strong bg-surface focus-within:border-brand-text focus-within:ring-1 focus-within:ring-brand-text transition-colors">
+              <div className="rounded-ui border border-line-strong bg-surface focus-within:border-brand-text focus-within:ring-1 focus-within:ring-brand-text transition-colors overflow-hidden">
+                <SelectorApiIA
+                  keys={apisIA.keys}
+                  proveedores={apisIA.proveedores}
+                  loading={apisIA.loading}
+                  keySeleccionadaId={apisIA.keySeleccionadaId}
+                  onSeleccionar={apisIA.seleccionarKey}
+                  disabled={isAILoading || gen.ocupado}
+                />
                 <textarea
                   id="req-ia"
                   rows={esMasivo ? 4 : 3}
@@ -2747,7 +2765,7 @@ export default function RequerimientosPage() {
                     <button
                       type="button"
                       onClick={handleAIGenerate}
-                      disabled={isAILoading || (gen.fase !== 'inactivo' && gen.fase !== 'revisando-plan') || !aiPrompt.trim()}
+                      disabled={isAILoading || (gen.fase !== 'inactivo' && gen.fase !== 'revisando-plan') || !aiPrompt.trim() || !apisIA.keySeleccionadaId}
                       className="px-3.5 min-h-8 bg-brand-solid hover:bg-brand-solid-hover text-on-solid rounded-ui text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                     >
                       {isAILoading || gen.fase === 'planificando' || gen.fase === 'generando' ? (
@@ -2824,6 +2842,7 @@ export default function RequerimientosPage() {
                 <PanelGeneracionIterativa
                   gen={gen}
                   existentes={existentesParaIA()}
+                  apiKeyId={apisIA.keySeleccionadaId ?? undefined}
                   bloqueado={registrandoMasivo !== null}
                   nombreTipo={(p) =>
                     tiposReq.find(t => t.tipo_req === (formData.id_tipo_requerimiento || tipoDesdeFurps(p.type_furps)))?.nombre ?? p.type_furps
