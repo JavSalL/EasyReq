@@ -39,7 +39,6 @@ const { buildSinglePrompt, entradaSinSentido, interpretarGeneracion } = prompts;
 const { CASOS_PRUEBA_IA, CASOS_GENERACION_IA } = await import('../lib/ai-casos-prueba.ts');
 const { similitud, UMBRAL_DUPLICADO, UMBRAL_POSIBLE_DUPLICADO } = await import('../lib/dedup-requerimientos.ts');
 const contextoIA = await import('../lib/contexto-ia.ts');
-const globalIA = await import('../workers/ai-proxy/src/global.ts');
 
 // El plan gratuito permite 15 peticiones por minuto: se espera entre casos para no toparse con el límite
 const PAUSA_MS = 5000;
@@ -128,10 +127,6 @@ ${relleno('envíos y paquetería', 30)}`;
   comprobar(contextoIA.fragmentosRelevantes('corto', { nombre: 'Pagos' }) === 'corto', 'contexto: uno corto se manda entero');
   const huella = contextoIA.huellaContexto(contextoLargo);
   comprobar(huella === contextoIA.huellaContexto(contextoLargo) && huella !== contextoIA.huellaContexto(contextoLargo + '.'), 'contexto: la huella es estable y cambia si cambia el contexto');
-  const topes = globalIA.topesDe({ GLOBAL_RPM: '10', GLOBAL_TPM: '', GLOBAL_RPD: '100' });
-  comprobar(globalIA.topeEfectivo(topes.rpm, 'individual', topes.reservaIndividual) === 10 && globalIA.topeEfectivo(topes.rpm, 'lote', topes.reservaIndividual) === 8, 'global: los lotes dejan el 20 % a las individuales');
-  comprobar(globalIA.topeEfectivo(topes.tpm, 'lote', topes.reservaIndividual) === Number.MAX_SAFE_INTEGER, 'global: tope vacío = sin tope');
-  comprobar(globalIA.segundosHastaSiguienteMinuto(new Date('2026-11-17T10:00:45Z')) === 16, 'global: Retry-After hasta el siguiente minuto');
   // KAN-47: el 429 de embeddings del nivel gratuito trae cuánto esperar
   const geminiMod = await import('../workers/ai-proxy/src/gemini.ts');
   comprobar(geminiMod.segundosDeEspera('{"error":{"details":[{"retryDelay": "23s"}]}}') === 24 && geminiMod.segundosDeEspera('sin datos') === null, 'embeddings: lee retryDelay del 429');

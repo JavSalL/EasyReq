@@ -11,7 +11,6 @@ import {
   Edit2,
   Crown,
   UserPlus,
-  Check,
   Lock,
   History,
   Link2,
@@ -81,6 +80,13 @@ import {
   tarjeta,
 } from '@/components/ui/estilos';
 import ModalFormEquipo from '@/components/equipos/ModalFormEquipo';
+import {
+  AvatarIntegranteEquipo,
+  ChipsRolesIntegrante,
+  inicialesUsuario as iniciales,
+  nombreVisibleUsuario as nombreDe,
+  SelectorRolesEquipo,
+} from '@/components/equipos/ElementosIntegranteEquipo';
 import { HistorialMiembrosModal } from '@/components/equipos/HistorialMiembrosModal';
 import BuscadorPersonas from '@/components/proyectos/BuscadorPersonas';
 import ListaEsqueleto from '@/components/ui/Esqueleto';
@@ -97,9 +103,6 @@ interface EquipoEnProyectoDetallado extends Equipo {
   estadoEnProyecto: EstadoEquipoProyecto;
   miembros: MiembroLocalDetallado[];
 }
-
-const nombreDe = (u: PerfilUsuario) => u.nombre || u.correo;
-const iniciales = (u: PerfilUsuario) => nombreDe(u).slice(0, 2).toUpperCase();
 
 interface EquiposDelProyectoProps {
   proyecto: Proyecto;
@@ -861,38 +864,14 @@ export default function EquiposDelProyecto({ proyecto, onCantidad }: EquiposDelP
                 }
               />
 
-              <div>
-                <span className={etiqueta}>Roles locales en este proyecto</span>
-                {roles.length === 0 ? (
-                  <p className="text-sm text-ink-subtle">No hay roles disponibles</p>
-                ) : (
-                  <div className="flex flex-wrap gap-2" role="group" aria-label="Roles en el proyecto">
-                    {roles.map(r => {
-                      const seleccionado = memberForm.id_roles.includes(r.id);
-                      return (
-                        <button
-                          key={r.id}
-                          type="button"
-                          onClick={() => toggleRolMiembro(r.id)}
-                          aria-pressed={seleccionado}
-                          className={`inline-flex items-center gap-1 px-3 min-h-9 rounded-full text-sm font-medium border transition-colors cursor-pointer ${
-                            seleccionado
-                              ? 'bg-brand-solid border-brand-text text-on-solid'
-                              : 'bg-sunken border-line text-ink-muted hover:border-brand-text'
-                          }`}
-                        >
-                          {seleccionado ? (
-                            <Check size={13} />
-                          ) : esRolLider(r.nombre_rol) ? (
-                            <Crown size={13} />
-                          ) : null}
-                          {r.nombre_rol}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              <SelectorRolesEquipo
+                roles={roles}
+                seleccionados={memberForm.id_roles}
+                onToggle={toggleRolMiembro}
+                etiquetaTexto="Roles locales en este proyecto"
+                ariaLabel="Roles en el proyecto"
+                mostrarMensajeVacio
+              />
 
               <div className="flex justify-end gap-2">
                 {memberForm.id_usuario && (
@@ -1011,17 +990,7 @@ export default function EquiposDelProyecto({ proyecto, onCantidad }: EquiposDelP
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="relative size-9 shrink-0 rounded-full bg-brand-subtle text-brand-text flex items-center justify-center text-xs font-bold">
-                        {iniciales(m.usuario)}
-                        {m.esLider && !inactivo && (
-                          <span
-                            className="absolute -top-1 -right-1 size-4 rounded-full bg-warning text-canvas flex items-center justify-center"
-                            title="Líder"
-                          >
-                            <Crown size={9} />
-                          </span>
-                        )}
-                      </div>
+                      <AvatarIntegranteEquipo usuario={m.usuario} esLider={m.esLider} inactivo={inactivo} />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-sm font-semibold text-ink truncate">
@@ -1066,20 +1035,7 @@ export default function EquiposDelProyecto({ proyecto, onCantidad }: EquiposDelP
                     </div>
 
                     <div className="flex items-center gap-2 sm:justify-end">
-                      <div className="flex flex-wrap gap-1 sm:justify-end">
-                        {m.roles.length === 0 ? (
-                          <span className="text-xs text-ink-subtle italic">Sin rol</span>
-                        ) : (
-                          m.roles.map(r => (
-                            <span
-                              key={r.id}
-                              className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-brand-subtle text-brand-text border border-brand-line"
-                            >
-                              {r.nombre_rol}
-                            </span>
-                          ))
-                        )}
-                      </div>
+                      <ChipsRolesIntegrante roles={m.roles} />
                       {puedeGestionarLocal && (
                         <div className="flex items-center shrink-0">
                           {!inactivo && (
