@@ -4,6 +4,7 @@ import { callGemini, callGeminiJson, coseno, embedTexts, type GeminiOptions } fr
 import { registrarTokens, reservarGlobal, sumarLlamadasGlobal, topesDe, type Prioridad } from './global';
 import {
   buildAreaPrompt,
+  buildAuditPrompt,
   buildCoberturaPrompt,
   buildEvaluatePrompt,
   buildExtraerTextoPrompt,
@@ -13,12 +14,14 @@ import {
   buildPlanPrompt,
   buildSinglePrompt,
   entradaSinSentido,
+  ESQUEMA_AUDITORIA,
   esquemaCobertura,
   esquemaListaRequerimientos,
   esquemaLoteArea,
   ESQUEMA_PLAN,
   esquemaUnico,
   ESTRICTEZ_POR_DEFECTO,
+  interpretarAuditoria,
   interpretarCobertura,
   interpretarEvaluacion,
   interpretarGeneracion,
@@ -29,6 +32,7 @@ import {
   pareceTitulo,
   quitarCopias,
   CORRECCION_TITULOS,
+  type RequerimientoAuditable,
   type RequerimientoIterativo,
   TEMPERATURA_ESTRICTEZ,
   type AIRequirement,
@@ -589,11 +593,53 @@ interface Ruta {
   llamadas: number;
 }
 
+const MAX_AUDIT_REQS = 150;
+const MAX_AUDIT_CONTEXTO = 20_000;
+
+const handleAudit: Handler = (body) => {
+  if (!Array.isArray(body.requerimientos) || body.requerimientos.length === 0) {
+    throw new HttpError(400, 'INVALID_INPUT', 'Envía al menos un requerimiento para auditar.');
+  }
+
+  const requerimientos: RequerimientoAuditable[] = [];
+  for (const item of body.requerimientos.slice(0, MAX_AUDIT_REQS)) {
+    if (!item || typeof item !== 'object') continue;
+    const x = item as Record<string, unknown>;
+    const codigo = optionalText(x.codigo, 'requerimiento.codigo', 30);
+    const enunciado = optionalText(x.enunciado, 'requerimiento.enunciado', 700);
+    if (!codigo || !enunciado) continue;
+    requerimientos.push({
+      codigo: codigo.toUpperCase(),
+      enunciado,
+      modulo: optionalText(x.modulo, 'requerimiento.modulo', 80),
+      tipo: optionalText(x.tipo, 'requerimiento.tipo', 60),
+      prioridad: optionalText(x.prioridad, 'requerimiento.prioridad', 30),
+    });
+  }
+
+  if (requerimientos.length === 0) {
+    throw new HttpError(400, 'INVALID_INPUT', 'No se encontraron requerimientos válidos para auditar.');
+  }
+
+  const contexto = optionalText(body.contexto, 'contexto', MAX_AUDIT_CONTEXTO);
+  const codigosValidos = new Set(requerimientos.map((r) => r.codigo));
+
+  return async (ia) => {
+    const text = await runGemini(buildAuditPrompt(requerimientos, contexto), ia, {
+      temperature: 0.2,
+      responseSchema: ESQUEMA_AUDITORIA,
+      maxOutputTokens: 8192,
+    });
+    return interpretarAuditoria(text, codigosValidos);
+  };
+};
+
 const ROUTES: Record<string, Ruta> = {
   '/generate-single': { handler: handleGenerateSingle, cuota: 'diaria', prioridad: 'individual', llamadas: 1 },
   '/generate-bulk': { handler: handleGenerateBulk, cuota: 'diaria', prioridad: 'lote', llamadas: MAX_AREAS + 2 },
   '/evaluate': { handler: handleEvaluate, cuota: 'diaria', prioridad: 'individual', llamadas: 1 },
   '/extract-text': { handler: handleExtractText, cuota: 'diaria', prioridad: 'individual', llamadas: 1 },
+  '/audit': { handler: handleAudit, cuota: 'diaria', prioridad: 'individual', llamadas: 1 },
   '/generation/plan': { handler: handleGenerationPlan, cuota: 'plan', prioridad: 'lote', llamadas: 1 },
   '/generation/area': { handler: handleGenerationArea, cuota: 'job', generaResultado: true, prioridad: 'lote', llamadas: 1 },
   '/generation/cobertura': { handler: handleGenerationCobertura, cuota: 'job', prioridad: 'lote', llamadas: 1 },

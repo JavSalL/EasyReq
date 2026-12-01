@@ -917,3 +917,49 @@ function marcarDetenidas(progreso: ProgresoGeneracion) {
     if (a.estado === 'pendiente' || a.estado === 'generando') a.estado = 'detenida';
   }
 }
+
+export type TipoHallazgoAuditoria = 'contradiccion' | 'ambiguedad' | 'hueco';
+export type SeveridadHallazgo = 'alta' | 'media' | 'baja';
+
+export interface RequerimientoAuditable {
+  codigo: string;
+  modulo?: string;
+  tipo?: string;
+  prioridad?: string;
+  enunciado: string;
+}
+
+export interface HallazgoAuditoria {
+  tipo: TipoHallazgoAuditoria;
+  severidad: SeveridadHallazgo;
+  titulo: string;
+  descripcion: string;
+  codigos: string[];
+  sugerencia: string;
+  enunciado_sugerido?: string;
+  modulo_sugerido?: string;
+}
+
+export interface ResultadoAuditoria {
+  resumen: string;
+  hallazgos: HallazgoAuditoria[];
+}
+
+/**
+ * Audita un conjunto de requerimientos del proyecto contra posibles contradicciones,
+ * ambigüedades o huecos funcionales/no funcionales usando el Worker de IA.
+ */
+export async function auditProjectRequirements(
+  requerimientos: RequerimientoAuditable[],
+  opciones?: { contexto?: string; signal?: AbortSignal; onEspera?: AvisoEspera }
+): Promise<ResultadoAuditoria> {
+  return callAI<ResultadoAuditoria>(
+    '/audit',
+    {
+      requerimientos,
+      ...(opciones?.contexto ? { contexto: opciones.contexto } : {}),
+    },
+    opciones?.signal,
+    opciones?.onEspera
+  );
+}
