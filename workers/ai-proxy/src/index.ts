@@ -15,6 +15,7 @@ import {
 } from './keys';
 import {
   buildAreaPrompt,
+  buildAuditPrompt,
   buildCoberturaPrompt,
   buildEvaluatePrompt,
   buildExtraerTextoPrompt,
@@ -25,12 +26,14 @@ import {
   buildSinglePrompt,
   CORRECCION_TITULOS,
   entradaSinSentido,
+  ESQUEMA_AUDITORIA,
   esquemaCobertura,
   esquemaListaRequerimientos,
   esquemaLoteArea,
   ESQUEMA_PLAN,
   esquemaUnico,
   ESTRICTEZ_POR_DEFECTO,
+  interpretarAuditoria,
   interpretarCobertura,
   interpretarEvaluacion,
   interpretarGeneracion,
@@ -40,6 +43,7 @@ import {
   interpretarPlanGeneracion,
   pareceTitulo,
   quitarCopias,
+  type RequerimientoAuditable,
   TEMPERATURA_ESTRICTEZ,
   type AIRequirement,
   type AlcanceGeneracion,
@@ -662,11 +666,53 @@ interface Ruta {
   generaResultado?: boolean;
 }
 
+const MAX_AUDIT_REQS = 150;
+const MAX_AUDIT_CONTEXTO = 20_000;
+
+const handleAudit: Handler = (body) => {
+  if (!Array.isArray(body.requerimientos) || body.requerimientos.length === 0) {
+    throw new HttpError(400, 'INVALID_INPUT', 'Envía al menos un requerimiento para auditar.');
+  }
+
+  const requerimientos: RequerimientoAuditable[] = [];
+  for (const item of body.requerimientos.slice(0, MAX_AUDIT_REQS)) {
+    if (!item || typeof item !== 'object') continue;
+    const x = item as Record<string, unknown>;
+    const codigo = optionalText(x.codigo, 'requerimiento.codigo', 30);
+    const enunciado = optionalText(x.enunciado, 'requerimiento.enunciado', 700);
+    if (!codigo || !enunciado) continue;
+    requerimientos.push({
+      codigo: codigo.toUpperCase(),
+      enunciado,
+      modulo: optionalText(x.modulo, 'requerimiento.modulo', 80),
+      tipo: optionalText(x.tipo, 'requerimiento.tipo', 60),
+      prioridad: optionalText(x.prioridad, 'requerimiento.prioridad', 30),
+    });
+  }
+
+  if (requerimientos.length === 0) {
+    throw new HttpError(400, 'INVALID_INPUT', 'No se encontraron requerimientos válidos para auditar.');
+  }
+
+  const contexto = optionalText(body.contexto, 'contexto', MAX_AUDIT_CONTEXTO);
+  const codigosValidos = new Set(requerimientos.map((r) => r.codigo));
+
+  return async (ia) => {
+    const text = await runModel(buildAuditPrompt(requerimientos, contexto), ia, {
+      temperature: 0.2,
+      responseSchema: ESQUEMA_AUDITORIA,
+      maxOutputTokens: 8192,
+    });
+    return interpretarAuditoria(text, codigosValidos);
+  };
+};
+
 const ROUTES: Record<string, Ruta> = {
   '/generate-single': { handler: handleGenerateSingle, job: 'ninguno' },
   '/generate-bulk': { handler: handleGenerateBulk, job: 'ninguno' },
   '/evaluate': { handler: handleEvaluate, job: 'ninguno' },
   '/extract-text': { handler: handleExtractText, job: 'ninguno' },
+  '/audit': { handler: handleAudit, job: 'ninguno' },
   '/generation/plan': { handler: handleGenerationPlan, job: 'plan' },
   '/generation/area': { handler: handleGenerationArea, job: 'job', generaResultado: true },
   '/generation/cobertura': { handler: handleGenerationCobertura, job: 'job' },

@@ -1206,3 +1206,148 @@ export function pareceTitulo(texto: string, pattern?: string): boolean {
 export const CORRECCION_TITULOS = `
 
 CORRECCIÓN: en tu respuesta anterior varios "name" eran títulos o temas ("Tipografía legible para niños"), no requerimientos. Cada "name" debe ser el enunciado completo y verificable, por ejemplo "El sistema debe mostrar todos los textos de las lecciones con una tipografía de gran tamaño y alto contraste adecuada para niños."`;
+
+// ---------------------------------------------------------------------------
+// Auditoría de calidad del proyecto (contradicciones, ambigüedades y huecos)
+// ---------------------------------------------------------------------------
+
+import type {
+  HallazgoAuditoria,
+  RequerimientoAuditable,
+  ResultadoAuditoria,
+  SeveridadHallazgo,
+  TipoHallazgoAuditoria,
+} from './audit-types';
+
+export type {
+  HallazgoAuditoria,
+  RequerimientoAuditable,
+  ResultadoAuditoria,
+  SeveridadHallazgo,
+  TipoHallazgoAuditoria,
+};
+
+export const ESQUEMA_AUDITORIA = {
+  type: 'OBJECT',
+  properties: {
+    resumen: { type: 'STRING' },
+    hallazgos: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          tipo: { type: 'STRING', enum: ['contradiccion', 'ambiguedad', 'hueco'] },
+          severidad: { type: 'STRING', enum: ['alta', 'media', 'baja'] },
+          titulo: { type: 'STRING' },
+          descripcion: { type: 'STRING' },
+          codigos: { type: 'ARRAY', items: { type: 'STRING' } },
+          sugerencia: { type: 'STRING' },
+          enunciado_sugerido: { type: 'STRING' },
+          modulo_sugerido: { type: 'STRING' },
+        },
+        required: ['tipo', 'severidad', 'titulo', 'descripcion', 'codigos', 'sugerencia'],
+      },
+    },
+  },
+  required: ['resumen', 'hallazgos'],
+};
+
+export function buildAuditPrompt(
+  requerimientos: RequerimientoAuditable[],
+  contexto?: string
+): string {
+  const lista = requerimientos
+    .map((r) => {
+      const meta = [r.modulo, r.tipo, r.prioridad].filter(Boolean).join(' · ');
+      return `- ${r.codigo}${meta ? ` [${meta}]` : ''}: ${r.enunciado}`;
+    })
+    .join('\n');
+
+  return `Eres un auditor experto en ingeniería de requerimientos (estándar IEEE 830 / EARS).
+Analiza la siguiente lista de requerimientos de un proyecto de software y detecta problemas reales de calidad.
+
+${contexto ? `CONTEXTO DEL PROYECTO (solo referencia):\n${contexto}\n` : ''}
+REQUERIMIENTOS A AUDITAR (${requerimientos.length}):
+${lista}
+
+BUSCA EXCLUSIVAMENTE ESTOS 3 TIPOS DE HALLAZGOS:
+1. "contradiccion": Dos o más requerimientos que se contradicen entre sí en reglas, permisos, límites numéricos, estados o comportamiento esperado. Incluye en "codigos" todos los REQ-XXX implicados.
+2. "ambiguedad": Requerimientos vagos, subjetivos o no verificables (p. ej. "rápido", "intuitivo", "seguro", "fácil", "adecuado" sin métrica o criterio), o a los que les falta actor, condición o resultado medible. Incluye el REQ-XXX en "codigos" y propón una redacción mejorada en "enunciado_sugerido".
+3. "hueco": Escenarios críticos o flujos faltantes evidentes frente a lo que ya existe (p. ej. se especifica crear/enviar algo pero falta validación, manejo de error, permisos o flujo de consulta/baja). Deja "codigos" con los REQ relacionados (o vacío si aplica a todo el sistema) y propón el nuevo requerimiento en "enunciado_sugerido" y su "modulo_sugerido".
+
+REGLAS:
+- Responde siempre en español claro y directo.
+- No inventes códigos: en "codigos" usa únicamente los REQ-XXX exactos que aparecen en la lista.
+- Prioriza hallazgos reales y accionables (máximo 20). Si la especificación es sólida, devuelve pocos hallazgos o ninguno y dilo en "resumen".
+- Asigna "severidad": "alta" (contradicciones graves o huecos críticos de seguridad/flujo), "media" (ambigüedades importantes o escenarios secundarios faltantes), "baja" (mejoras menores de redacción o testabilidad).`;
+}
+
+const TIPOS_HALLAZGO: ReadonlySet<TipoHallazgoAuditoria> = new Set(['contradiccion', 'ambiguedad', 'hueco']);
+const SEVERIDADES_HALLAZGO: ReadonlySet<SeveridadHallazgo> = new Set(['alta', 'media', 'baja']);
+const ORDEN_SEVERIDAD: Record<SeveridadHallazgo, number> = { alta: 0, media: 1, baja: 2 };
+
+export function interpretarAuditoria(text: string, codigosValidos: Set<string>): ResultadoAuditoria {
+  const parsed = safeJsonParse<Partial<ResultadoAuditoria> | null>(text, null);
+  if (!parsed || typeof parsed !== 'object') {
+    return {
+      resumen: 'No se pudo interpretar el resultado de la auditoría.',
+      hallazgos: [],
+    };
+  }
+
+  const resumen =
+    typeof parsed.resumen === 'string' && parsed.resumen.trim()
+      ? corregirOrtografia(parsed.resumen.trim()).slice(0, 800)
+      : 'Auditoría completada.';
+
+  const rawList: unknown[] = Array.isArray(parsed.hallazgos) ? parsed.hallazgos : [];
+  const hallazgos: HallazgoAuditoria[] = [];
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const h = item as Record<string, unknown>;
+    const titulo = typeof h.titulo === 'string' ? corregirOrtografia(h.titulo.trim()).slice(0, 160) : '';
+    const descripcion = typeof h.descripcion === 'string' ? corregirOrtografia(h.descripcion.trim()).slice(0, 600) : '';
+    const sugerencia = typeof h.sugerencia === 'string' ? corregirOrtografia(h.sugerencia.trim()).slice(0, 500) : '';
+    if (!titulo || !descripcion || !sugerencia) continue;
+
+    const tipo = TIPOS_HALLAZGO.has(h.tipo as TipoHallazgoAuditoria)
+      ? (h.tipo as TipoHallazgoAuditoria)
+      : 'ambiguedad';
+    const severidad = SEVERIDADES_HALLAZGO.has(h.severidad as SeveridadHallazgo)
+      ? (h.severidad as SeveridadHallazgo)
+      : 'media';
+
+    const codigos = Array.isArray(h.codigos)
+      ? [...new Set(
+          h.codigos
+            .filter((c): c is string => typeof c === 'string')
+            .map((c) => c.trim().toUpperCase())
+            .filter((c) => codigosValidos.has(c))
+        )].slice(0, 10)
+      : [];
+
+    const enunciadoSugerido =
+      typeof h.enunciado_sugerido === 'string' && h.enunciado_sugerido.trim()
+        ? corregirOrtografia(h.enunciado_sugerido.trim()).slice(0, 800)
+        : undefined;
+    const moduloSugerido =
+      typeof h.modulo_sugerido === 'string' && h.modulo_sugerido.trim()
+        ? h.modulo_sugerido.trim().slice(0, 100)
+        : undefined;
+
+    hallazgos.push({
+      tipo,
+      severidad,
+      titulo,
+      descripcion,
+      codigos,
+      sugerencia,
+      ...(enunciadoSugerido ? { enunciado_sugerido: enunciadoSugerido } : {}),
+      ...(moduloSugerido ? { modulo_sugerido: moduloSugerido } : {}),
+    });
+  }
+
+  hallazgos.sort((a, b) => ORDEN_SEVERIDAD[a.severidad] - ORDEN_SEVERIDAD[b.severidad]);
+  return { resumen, hallazgos: hallazgos.slice(0, 20) };
+}

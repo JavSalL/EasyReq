@@ -12,7 +12,7 @@ import {
   ChevronLeft, Plus, Edit2, Trash2, Search, Save,
   Sparkles, CheckCheck, History, Lock, Wand2, Copy, ListPlus, ListOrdered,
   Check, XCircle, Send, Download, Folder, X, Layers, MessageSquare, ArrowRight, Map as MapaIcono,
-  SlidersHorizontal, Keyboard
+  SlidersHorizontal, Keyboard, ShieldCheck
 } from 'lucide-react';
 import {
   generateSingleRequirement,
@@ -77,6 +77,7 @@ import MenuAcciones, { type AccionMenu } from '@/components/ui/MenuAcciones';
 import EjemploSintaxis from '@/components/EjemploSintaxis';
 import ModalHistorialLogs from '@/components/requerimientos/ModalHistorialLogs';
 import ModalComentarios from '@/components/requerimientos/ModalComentarios';
+import ModalAuditoriaCalidad from '@/components/requerimientos/ModalAuditoriaCalidad';
 import EquiposDelProyecto from '@/components/equipos/EquiposDelProyecto';
 import ContextoDelProyecto from '@/components/proyectos/ContextoDelProyecto';
 import ControlEstrictez from '@/components/requerimientos/ControlEstrictez';
@@ -314,6 +315,9 @@ export default function RequerimientosPage() {
       return copia;
     });
   }, []);
+
+  // Modal de Auditoría de Calidad con IA
+  const [showAuditModal, setShowAuditModal] = useState(false);
 
   // Modal de Historial / Logs
   const [currentReqForLogs, setCurrentReqForLogs] = useState<Requerimiento | null>(null);
@@ -2221,6 +2225,17 @@ export default function RequerimientosPage() {
         actions={
           vista === 'requerimientos' && (
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+              {requerimientos.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAuditModal(true)}
+                  className={btnSecundario}
+                  title="Auditar contradicciones, ambigüedades y huecos con IA"
+                >
+                  <ShieldCheck size={16} />
+                  Auditar calidad
+                </button>
+              )}
               <button
                
                 onClick={() => setShowExportModal(true)}
@@ -3259,6 +3274,44 @@ export default function RequerimientosPage() {
           </button>
         </ModalFooter>
       </Modal>
+
+      <ModalAuditoriaCalidad
+        open={showAuditModal}
+        onClose={() => setShowAuditModal(false)}
+        requerimientos={requerimientos.map((r) => ({
+          codigo: codigoDe(r) ?? r.id.slice(0, 8).toUpperCase(),
+          modulo: r.modulo || undefined,
+          tipo: tiposReq.find((t) => t.tipo_req === r.id_tipo_requerimiento)?.nombre,
+          prioridad: r.prioridad || undefined,
+          estado: nombreEstadoDe(r) ?? undefined,
+          enunciado: r.enunciado,
+        }))}
+        contextoProyecto={proyecto ? construirContextoIA(proyecto, archivosContexto, carpetasElegidas) : undefined}
+        puedeEditarCodigo={(codigo) => {
+          const r = requerimientos.find((x) => (codigoDe(x) ?? x.id.slice(0, 8).toUpperCase()) === codigo);
+          return Boolean(r && esMiembroProyecto && puedeAbrirEditor(r));
+        }}
+        puedeCrear={esMiembroProyecto}
+        onEditarRequerimiento={(codigo, enunciadoSugerido) => {
+          const r = requerimientos.find((x) => (codigoDe(x) ?? x.id.slice(0, 8).toUpperCase()) === codigo);
+          if (!r) return;
+          setShowAuditModal(false);
+          openEditModal(r);
+          if (enunciadoSugerido) {
+            setFormData((prev) => ({ ...prev, enunciado: enunciadoSugerido }));
+          }
+        }}
+        onCrearRequerimiento={(enunciadoSugerido, moduloSugerido) => {
+          setShowAuditModal(false);
+          void abrirNuevo(null).then(() => {
+            setFormData((prev) => ({
+              ...prev,
+              ...(enunciadoSugerido ? { enunciado: enunciadoSugerido } : {}),
+              ...(moduloSugerido ? { modulo: moduloSugerido } : {}),
+            }));
+          });
+        }}
+      />
 
     </div>
   );

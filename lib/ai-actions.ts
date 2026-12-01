@@ -954,3 +954,38 @@ function marcarDetenidas(progreso: ProgresoGeneracion) {
     if (a.estado === 'pendiente' || a.estado === 'generando') a.estado = 'detenida';
   }
 }
+
+import type {
+  HallazgoAuditoria,
+  RequerimientoAuditable,
+  ResultadoAuditoria,
+  SeveridadHallazgo,
+  TipoHallazgoAuditoria,
+} from "../workers/ai-proxy/src/audit-types";
+
+export type {
+  HallazgoAuditoria,
+  RequerimientoAuditable,
+  ResultadoAuditoria,
+  SeveridadHallazgo,
+  TipoHallazgoAuditoria,
+};
+
+/**
+ * Audita un conjunto de requerimientos del proyecto contra posibles contradicciones,
+ * ambigüedades o huecos funcionales/no funcionales usando el Worker de IA.
+ */
+export async function auditProjectRequirements(
+  requerimientos: RequerimientoAuditable[],
+  opciones?: { contexto?: string; signal?: AbortSignal; onEspera?: AvisoEspera }
+): Promise<ResultadoAuditoria> {
+  return callAI<ResultadoAuditoria>(
+    '/audit',
+    {
+      requerimientos,
+      ...(opciones?.contexto ? { contexto: opciones.contexto } : {}),
+    },
+    opciones?.signal,
+    opciones?.onEspera
+  );
+}
