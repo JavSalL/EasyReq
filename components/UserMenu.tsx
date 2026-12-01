@@ -1,21 +1,23 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, LogOut, User } from 'lucide-react';
+import { ChevronDown, KeyRound, LogOut, User } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { useAuth } from '@/lib/firebase-auth-provider';
 import { getProfesionesLabel } from '@/lib/firestore-service';
 import ThemeToggle from '@/components/ThemeToggle';
 import ProfileModal from '@/components/ProfileModal';
+import ModalMisApis from '@/components/ia/ModalMisApis';
 
 const itemMenu =
   'w-full flex items-center gap-3 px-3 min-h-10 pointer-coarse:min-h-11 rounded-ui text-sm font-medium text-ink-muted hover:bg-sunken hover:text-ink transition-colors cursor-pointer';
 
-/** Menú de la cuenta: datos del usuario, edición de perfil, cambio de tema y cierre de sesión. */
+/** Menú de la cuenta: datos del usuario, APIs propias de IA, edición de perfil, tema y cierre de sesión. */
 export default function UserMenu() {
   const { user, profile, logout } = useAuth();
   const [abierto, setAbierto] = useState(false);
   const [modalPerfilAbierto, setModalPerfilAbierto] = useState(false);
+  const [modalApisAbierto, setModalApisAbierto] = useState(false);
   const contenedor = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -94,6 +96,18 @@ export default function UserMenu() {
               <User size={18} aria-hidden />
               Configurar perfil
             </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setAbierto(false);
+                setModalApisAbierto(true);
+              }}
+              className={itemMenu}
+            >
+              <KeyRound size={18} aria-hidden />
+              Mis APIs de IA
+            </button>
             <ThemeToggle conEtiqueta className={itemMenu} />
             <button type="button" role="menuitem" onClick={cerrarSesion} className={`${itemMenu} hover:text-danger`}>
               <LogOut size={18} aria-hidden />
@@ -107,6 +121,12 @@ export default function UserMenu() {
       <ProfileModal
         open={modalPerfilAbierto}
         onClose={() => setModalPerfilAbierto(false)}
+      />
+
+      {/* Modal de administración de APIs propias */}
+      <ModalMisApis
+        open={modalApisAbierto}
+        onClose={() => setModalApisAbierto(false)}
       />
     </>
   );

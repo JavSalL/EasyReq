@@ -1211,32 +1211,21 @@ CORRECCIÓN: en tu respuesta anterior varios "name" eran títulos o temas ("Tipo
 // Auditoría de calidad del proyecto (contradicciones, ambigüedades y huecos)
 // ---------------------------------------------------------------------------
 
-export type TipoHallazgoAuditoria = 'contradiccion' | 'ambiguedad' | 'hueco';
-export type SeveridadHallazgo = 'alta' | 'media' | 'baja';
+import type {
+  HallazgoAuditoria,
+  RequerimientoAuditable,
+  ResultadoAuditoria,
+  SeveridadHallazgo,
+  TipoHallazgoAuditoria,
+} from './audit-types';
 
-export interface RequerimientoAuditable {
-  codigo: string;
-  modulo?: string;
-  tipo?: string;
-  prioridad?: string;
-  enunciado: string;
-}
-
-export interface HallazgoAuditoria {
-  tipo: TipoHallazgoAuditoria;
-  severidad: SeveridadHallazgo;
-  titulo: string;
-  descripcion: string;
-  codigos: string[];
-  sugerencia: string;
-  enunciado_sugerido?: string;
-  modulo_sugerido?: string;
-}
-
-export interface ResultadoAuditoria {
-  resumen: string;
-  hallazgos: HallazgoAuditoria[];
-}
+export type {
+  HallazgoAuditoria,
+  RequerimientoAuditable,
+  ResultadoAuditoria,
+  SeveridadHallazgo,
+  TipoHallazgoAuditoria,
+};
 
 export const ESQUEMA_AUDITORIA = {
   type: 'OBJECT',

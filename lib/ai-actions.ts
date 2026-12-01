@@ -1,6 +1,11 @@
 import { auth } from "./firebase";
 import { IndiceDuplicados, clasificarDuplicado } from "./dedup-requerimientos";
 import { fragmentosRelevantes, UMBRAL_CONTEXTO_RESUMIDO } from "./contexto-ia";
+import {
+  actualizarMetricasLocalesKey,
+  registrarFalloLocalKey,
+  type MetaUsoKey,
+} from "./services/ai-keys-service";
 import type { ElementoSintactico } from "./database.types";
 
 export type { ElementoSintactico };
@@ -43,7 +48,15 @@ export type AIErrorCode =
   | 'JOB_LIMIT'
   // Límite global de la plataforma (KAN-43): en cola por el minuto en curso / tope del día agotado.
   | 'GLOBAL_BUSY'
-  | 'GLOBAL_DAILY_LIMIT';
+  | 'GLOBAL_DAILY_LIMIT'
+  // BYOK multi-proveedor: errores específicos de la API del usuario.
+  | 'NO_API_KEY'
+  | 'KEY_NOT_FOUND'
+  | 'KEY_INVALID'
+  | 'KEY_RATE_LIMITED'
+  | 'KEY_QUOTA_EXCEEDED'
+  | 'MODEL_NOT_FOUND'
+  | 'SERVER_MISCONFIGURED';
 
 /** Error del servicio de IA con un mensaje apto para mostrar al usuario. */
 export class AIError extends Error {
@@ -123,14 +136,23 @@ async function llamarWorker<T>(path: string, body: Record<string, unknown>, sign
   }
 
   const payload = await res.json().catch(() => null) as
-    | { data?: T; error?: { code?: string; message?: string } }
+    | { data?: T; meta?: MetaUsoKey; error?: { code?: string; message?: string } }
     | null;
+
+  const bodyApiKeyId = typeof body.apiKeyId === 'string' ? body.apiKeyId : undefined;
 
   if (!res.ok) {
     const code = (payload?.error?.code ?? 'UNAVAILABLE') as AIErrorCode;
     const message = payload?.error?.message ?? 'El servicio de IA no está disponible en este momento.';
+    if (code === 'KEY_QUOTA_EXCEEDED') registrarFalloLocalKey(bodyApiKeyId, 'quota_exceeded', message);
+    else if (code === 'KEY_INVALID') registrarFalloLocalKey(bodyApiKeyId, 'invalid', message);
+    else if (code === 'KEY_RATE_LIMITED') registrarFalloLocalKey(bodyApiKeyId, 'rate_limited', message);
     const retryAfter = Number.parseInt(res.headers.get('Retry-After') ?? '', 10);
     throw new AIError(code, message, Number.isFinite(retryAfter) ? retryAfter : undefined);
+  }
+
+  if (payload?.meta) {
+    actualizarMetricasLocalesKey(payload.meta);
   }
 
   return payload?.data as T;
@@ -150,6 +172,8 @@ export const ESTRICTEZ_POR_DEFECTO: Estrictez = 3;
 
 /** Opciones de redacción comunes a la generación individual y masiva. */
 export interface OpcionesGeneracion {
+  /** ID de la API registrada por el usuario con la que se ejecutará la llamada. */
+  apiKeyId?: string;
   /** Estructura del patrón elegido. */
   pattern?: string;
   /** Nombre del tipo de requerimiento elegido (p. ej. "Confiabilidad"). */
@@ -169,6 +193,7 @@ export interface ResultadoMasivo {
 }
 
 const cuerpoOpciones = (o: OpcionesGeneracion) => ({
+  apiKeyId: o.apiKeyId || undefined,
   pattern: o.pattern || undefined,
   tipo: o.tipo || undefined,
   estrictez: o.estrictez ?? ESTRICTEZ_POR_DEFECTO,
@@ -199,8 +224,13 @@ export async function generateSingleRequirement(userPrompt: string, opciones: Op
 }
 
 /** Extrae el texto de un PDF (en base64) para usarlo como contexto del proyecto. */
-export async function extraerTextoPdf(base64: string, onEspera?: AvisoEspera): Promise<string> {
-  const result = await callAI<{ texto?: string }>('/extract-text', { mimeType: 'application/pdf', data: base64 }, undefined, onEspera);
+export async function extraerTextoPdf(base64: string, onEspera?: AvisoEspera, apiKeyId?: string): Promise<string> {
+  const result = await callAI<{ texto?: string }>(
+    '/extract-text',
+    { mimeType: 'application/pdf', data: base64, ...(apiKeyId ? { apiKeyId } : {}) },
+    undefined,
+    onEspera
+  );
   return result?.texto ?? '';
 }
 
@@ -434,8 +464,8 @@ async function llamarConReintentos<T>(
       return await callAI<T>(path, body, signal, onEspera);
     } catch (err) {
       if (!(err instanceof AIError) || intento >= MAX_REINTENTOS) throw err;
-      if (err.code === 'RATE_LIMITED') {
-        const segundos = err.retryAfter && err.retryAfter > 0 ? err.retryAfter : 60;
+      if (err.code === 'RATE_LIMITED' || err.code === 'KEY_RATE_LIMITED') {
+        const segundos = err.retryAfter && err.retryAfter > 0 ? err.retryAfter : 30;
         await esperarConCuenta(segundos, signal, onEspera);
         continue;
       }
@@ -647,7 +677,21 @@ async function correrIterativo(ctx: {
         if (err instanceof AIError && err.code === 'JOB_LIMIT') {
           control.limite = true;
           progreso.llamadasRestantes = 0;
-        } else if (err instanceof AIError && ['JOB_INVALID', 'DAILY_LIMIT', 'UNAUTHENTICATED', 'EMAIL_NOT_VERIFIED'].includes(err.code)) {
+        } else if (
+          err instanceof AIError &&
+          [
+            'JOB_INVALID',
+            'DAILY_LIMIT',
+            'UNAUTHENTICATED',
+            'EMAIL_NOT_VERIFIED',
+            'NO_API_KEY',
+            'KEY_NOT_FOUND',
+            'KEY_INVALID',
+            'KEY_QUOTA_EXCEEDED',
+            'MODEL_NOT_FOUND',
+            'SERVER_MISCONFIGURED',
+          ].includes(err.code)
+        ) {
           // Ningún área podrá seguir: se corta la corrida y se conserva lo generado.
           control.error = err;
         }
@@ -726,6 +770,7 @@ async function correrIterativo(ctx: {
         const respuesta = await llamarConReintentos<{ duplicados?: Array<{ indice: number; etiqueta: string; similitud: number }> }>(
           '/generation/embed',
           {
+            apiKeyId: opciones.apiKeyId,
             job_id: jobId,
             nuevos: propuestas.map(x => x.name.slice(0, MAX_LINEA)),
             existentes: existentes.slice(0, MAX_EMBED_EXISTENTES).map(e => ({ etiqueta: e.codigo.slice(0, 40), texto: e.enunciado.slice(0, MAX_LINEA) }))
@@ -910,32 +955,21 @@ function marcarDetenidas(progreso: ProgresoGeneracion) {
   }
 }
 
-export type TipoHallazgoAuditoria = 'contradiccion' | 'ambiguedad' | 'hueco';
-export type SeveridadHallazgo = 'alta' | 'media' | 'baja';
+import type {
+  HallazgoAuditoria,
+  RequerimientoAuditable,
+  ResultadoAuditoria,
+  SeveridadHallazgo,
+  TipoHallazgoAuditoria,
+} from "../workers/ai-proxy/src/audit-types";
 
-export interface RequerimientoAuditable {
-  codigo: string;
-  modulo?: string;
-  tipo?: string;
-  prioridad?: string;
-  enunciado: string;
-}
-
-export interface HallazgoAuditoria {
-  tipo: TipoHallazgoAuditoria;
-  severidad: SeveridadHallazgo;
-  titulo: string;
-  descripcion: string;
-  codigos: string[];
-  sugerencia: string;
-  enunciado_sugerido?: string;
-  modulo_sugerido?: string;
-}
-
-export interface ResultadoAuditoria {
-  resumen: string;
-  hallazgos: HallazgoAuditoria[];
-}
+export type {
+  HallazgoAuditoria,
+  RequerimientoAuditable,
+  ResultadoAuditoria,
+  SeveridadHallazgo,
+  TipoHallazgoAuditoria,
+};
 
 /**
  * Audita un conjunto de requerimientos del proyecto contra posibles contradicciones,

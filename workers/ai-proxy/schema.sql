@@ -38,3 +38,34 @@ CREATE TABLE IF NOT EXISTS ai_uso_tokens (
   tokens_salida  INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, uid, tipo)
 );
+
+-- Bóveda cifrada de API keys por usuario (BYOK multi-proveedor).
+CREATE TABLE IF NOT EXISTS user_api_keys (
+  id                        TEXT PRIMARY KEY,
+  uid                       TEXT NOT NULL,
+  nombre                    TEXT NOT NULL,
+  proveedor                 TEXT NOT NULL,
+  modelo                    TEXT NOT NULL,
+  mascara                   TEXT NOT NULL,
+  ciphertext_b64            TEXT NOT NULL,
+  iv_b64                    TEXT NOT NULL,
+  es_predeterminada         INTEGER NOT NULL DEFAULT 0,
+  umbral_tokens_dia         INTEGER,
+  ultimo_estado             TEXT NOT NULL DEFAULT 'ok',
+  ultimo_error              TEXT,
+  ultimo_estado_at          TEXT,
+  ratelimit_restante_tokens INTEGER,
+  ratelimit_limite_tokens   INTEGER,
+  created_at                TEXT NOT NULL,
+  last_used_at              TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_user_api_keys_uid ON user_api_keys (uid, created_at);
+
+CREATE TABLE IF NOT EXISTS user_api_key_usage (
+  key_id         TEXT NOT NULL,
+  day            TEXT NOT NULL,
+  llamadas       INTEGER NOT NULL DEFAULT 0,
+  tokens_entrada INTEGER NOT NULL DEFAULT 0,
+  tokens_salida  INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (key_id, day)
+);

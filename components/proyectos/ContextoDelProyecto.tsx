@@ -21,6 +21,7 @@ import {
   renombrarContexto
 } from '@/lib/firestore-service';
 import { extraerTextoPdf, AIError } from '@/lib/ai-actions';
+import { useMisApisIA } from '@/lib/services/ai-keys-service';
 import { avisoColaToast } from '@/lib/aviso-cola';
 import { useAuth } from '@/lib/firebase-auth-provider';
 import { esMiembroDelProyecto } from '@/lib/equipos-proyecto';
@@ -78,6 +79,7 @@ interface ContextoDelProyectoProps {
 export default function ContextoDelProyecto({ proyecto, onCantidad }: ContextoDelProyectoProps) {
   const confirmar = useConfirm();
   const { user } = useAuth();
+  const apisIA = useMisApisIA();
   const uid = user?.uid ?? null;
   const proyectoId = proyecto.proyecto_id;
   const puedeEditar = esMiembroDelProyecto(proyecto, uid);
@@ -146,7 +148,7 @@ export default function ContextoDelProyecto({ proyecto, onCantidad }: ContextoDe
         if (formato === 'pdf') {
           setSubiendo(`Extrayendo el texto de ${f.name}...`);
           try {
-            texto = await extraerTextoPdf(await leerBase64(f), avisoColaToast());
+            texto = await extraerTextoPdf(await leerBase64(f), avisoColaToast(), apisIA.keySeleccionadaId ?? undefined);
           } catch (err) {
             toast.error(
               `${f.name}: no se pudo extraer su texto (${err instanceof AIError ? err.message : 'error del servicio de IA'}). Se guardará igual, pero la IA no lo leerá.`,
