@@ -1085,8 +1085,8 @@ export default function ModalFormRequerimiento({
                         }}
                         className="peer sr-only"
                       />
-                      <span className="w-8 h-[18px] rounded-full bg-line-strong peer-checked:bg-brand-solid transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-brand-text" />
-                      <span className="absolute top-[2px] left-[2px] size-[14px] rounded-full bg-surface shadow transition-transform peer-checked:translate-x-[14px]" />
+                      <span className="w-8 h-4.5 rounded-full bg-line-strong peer-checked:bg-brand-solid transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-brand-text" />
+                      <span className="absolute top-0.5 left-0.5 size-3.5 rounded-full bg-surface shadow transition-transform peer-checked:translate-x-3.5" />
                     </span>
                     <Layers size={13} aria-hidden />
                     Varios requerimientos
