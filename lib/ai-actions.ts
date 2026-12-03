@@ -40,15 +40,11 @@ export type AIErrorCode =
   | 'UNAUTHENTICATED'
   | 'EMAIL_NOT_VERIFIED'
   | 'RATE_LIMITED'
-  | 'DAILY_LIMIT'
   | 'INVALID_INPUT'
   | 'UNAVAILABLE'
   // Generación iterativa (KAN-40): la corrida caducó o no es del usuario / gastó sus llamadas.
   | 'JOB_INVALID'
   | 'JOB_LIMIT'
-  // Límite global de la plataforma (KAN-43): en cola por el minuto en curso / tope del día agotado.
-  | 'GLOBAL_BUSY'
-  | 'GLOBAL_DAILY_LIMIT'
   // BYOK multi-proveedor: errores específicos de la API del usuario.
   | 'NO_API_KEY'
   | 'KEY_NOT_FOUND'
@@ -67,27 +63,12 @@ export class AIError extends Error {
   }
 }
 
-/** Recibe los segundos que falta esperar en la cola, o undefined cuando la espera termina. */
+/** Recibe los segundos que falta esperar en reintentos de límite por minuto, o undefined cuando termina. */
 export type AvisoEspera = (segundos: number | undefined) => void;
 
-/** Espera en cola a lo sumo esto por intento; más (p. ej. el tope del día) se trata como error. */
-const MAX_ESPERA_COLA_S = 120;
-const MAX_ESPERAS_COLA = 10;
-
-/**
- * Llama a un endpoint del Worker de IA. Si la plataforma está ocupada (429 GLOBAL_BUSY, KAN-43),
- * espera lo que diga Retry-After, avisa con `onEspera` ("En cola, continúa en N s") y reintenta solo.
- */
-async function callAI<T>(path: string, body: Record<string, unknown>, signal?: AbortSignal, onEspera?: AvisoEspera): Promise<T> {
-  for (let espera = 0; ; espera++) {
-    try {
-      return await llamarWorker<T>(path, body, signal);
-    } catch (err) {
-      const segundos = err instanceof AIError && err.code === 'GLOBAL_BUSY' ? err.retryAfter ?? 30 : 0;
-      if (!segundos || segundos > MAX_ESPERA_COLA_S || espera >= MAX_ESPERAS_COLA) throw err;
-      await esperarConCuenta(segundos, signal, onEspera);
-    }
-  }
+/** Llama a un endpoint del Worker de IA. */
+async function callAI<T>(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  return llamarWorker<T>(path, body, signal);
 }
 
 /** Espera `segundos` avisando cada segundo cuántos faltan (para la cuenta atrás de la interfaz). */
@@ -205,8 +186,8 @@ const cuerpoOpciones = (o: OpcionesGeneracion) => ({
  * Genera varios requerimientos a partir de un pedido y del contexto del proyecto. La IA decide
  * cuántos según el alcance del pedido (una parte del sistema o el sistema completo).
  */
-export async function generateBulkRequirements(userPrompt: string, opciones: OpcionesGeneracion = {}, onEspera?: AvisoEspera): Promise<ResultadoMasivo> {
-  const result = await callAI<ResultadoMasivo>('/generate-bulk', { userPrompt, ...cuerpoOpciones(opciones) }, undefined, onEspera);
+export async function generateBulkRequirements(userPrompt: string, opciones: OpcionesGeneracion = {}): Promise<ResultadoMasivo> {
+  const result = await callAI<ResultadoMasivo>('/generate-bulk', { userPrompt, ...cuerpoOpciones(opciones) });
   return {
     valido: result?.valido !== false,
     motivo: result?.motivo,
@@ -218,18 +199,16 @@ export async function generateBulkRequirements(userPrompt: string, opciones: Opc
 /**
  * Genera un requerimiento a partir del texto del usuario.
  */
-export async function generateSingleRequirement(userPrompt: string, opciones: OpcionesGeneracion = {}, onEspera?: AvisoEspera): Promise<AIRequirement | null> {
-  const result = await callAI<AIRequirement | null>('/generate-single', { userPrompt, ...cuerpoOpciones(opciones) }, undefined, onEspera);
+export async function generateSingleRequirement(userPrompt: string, opciones: OpcionesGeneracion = {}): Promise<AIRequirement | null> {
+  const result = await callAI<AIRequirement | null>('/generate-single', { userPrompt, ...cuerpoOpciones(opciones) });
   return result ?? null;
 }
 
 /** Extrae el texto de un PDF (en base64) para usarlo como contexto del proyecto. */
-export async function extraerTextoPdf(base64: string, onEspera?: AvisoEspera, apiKeyId?: string): Promise<string> {
+export async function extraerTextoPdf(base64: string, apiKeyId?: string): Promise<string> {
   const result = await callAI<{ texto?: string }>(
     '/extract-text',
-    { mimeType: 'application/pdf', data: base64, ...(apiKeyId ? { apiKeyId } : {}) },
-    undefined,
-    onEspera
+    { mimeType: 'application/pdf', data: base64, ...(apiKeyId ? { apiKeyId } : {}) }
   );
   return result?.texto ?? '';
 }
@@ -461,7 +440,7 @@ async function llamarConReintentos<T>(
   let caidas = 0;
   for (let intento = 0; ; intento++) {
     try {
-      return await callAI<T>(path, body, signal, onEspera);
+      return await callAI<T>(path, body, signal);
     } catch (err) {
       if (!(err instanceof AIError) || intento >= MAX_REINTENTOS) throw err;
       if (err.code === 'RATE_LIMITED' || err.code === 'KEY_RATE_LIMITED') {
@@ -487,8 +466,8 @@ async function enParalelo<T>(items: T[], limite: number, tarea: (item: T) => Pro
   await Promise.all(trabajadores);
 }
 
-/** Pide el mapa de áreas (abre el job de la corrida y consume 1 uso de la cuota diaria). */
-export async function planificarGeneracion(userPrompt: string, opciones: OpcionesIterativas = {}, onEspera?: AvisoEspera): Promise<PlanGeneracion> {
+/** Pide el mapa de áreas (abre el job de la corrida). */
+export async function planificarGeneracion(userPrompt: string, opciones: OpcionesIterativas = {}): Promise<PlanGeneracion> {
   const contexto = opciones.contexto?.trim() ?? '';
   const resumenGuardado = opciones.resumenContexto?.trim() || undefined;
   // KAN-43: con un contexto largo los lotes necesitan un resumen; el plan lo escribe si no hay uno guardado.
@@ -499,7 +478,7 @@ export async function planificarGeneracion(userPrompt: string, opciones: Opcione
     existentes: opciones.existentes?.length ? resumirExistentes(opciones.existentes) : undefined,
     ...(pedirResumen ? { pedir_resumen: true } : {}),
     ...cuerpoOpciones(opciones)
-  }, opciones.signal, onEspera);
+  }, opciones.signal);
   const resumenNuevo = typeof result?.resumen_contexto === 'string' && result.resumen_contexto.trim() ? result.resumen_contexto.trim() : undefined;
   const resumen = pedirResumen ? resumenNuevo : contexto.length > UMBRAL_CONTEXTO_RESUMIDO ? resumenGuardado : undefined;
   return {
@@ -681,7 +660,6 @@ async function correrIterativo(ctx: {
           err instanceof AIError &&
           [
             'JOB_INVALID',
-            'DAILY_LIMIT',
             'UNAUTHENTICATED',
             'EMAIL_NOT_VERIFIED',
             'NO_API_KEY',
@@ -835,13 +813,10 @@ export async function runIterativeGeneration(
   const secuencia = { valor: 0 };
   let plan: PlanGeneracion | null = null;
   try {
-    // 1. Plan: pide el mapa de áreas (abre el job de la corrida y consume 1 uso de la cuota diaria).
+    // 1. Plan: pide el mapa de áreas (abre el job de la corrida).
     const avisar = () => callbacks.onProgreso?.({ ...progreso, areas: progreso.areas.map(a => ({ ...a })) });
     avisar();
-    plan = await planificarGeneracion(userPrompt, opciones, segundos => {
-      progreso.esperando = segundos;
-      avisar();
-    });
+    plan = await planificarGeneracion(userPrompt, opciones);
     if (!plan.valido || plan.areas.length === 0 || !plan.job_id) {
       return { estado: 'invalido', motivo: plan.motivo || 'El pedido no da base para generar requerimientos.', plan, propuestas };
     }
