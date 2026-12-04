@@ -382,11 +382,13 @@ service cloud.firestore {
     // 2. Catálogos base (profesiones, roles, estados, estado_proyecto, naturaleza_proyecto, modalidades, tipos, modelos)
     match /profesiones/{docId} {
       allow read: if true;
-      allow write: if isAuthenticated();
+      allow create: if isAuthenticated();
+      allow update, delete: if false;
     }
     match /tipos_sistema/{docId} {
       allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
+      allow create: if isAuthenticated();
+      allow update, delete: if false;
     }
     match /roles/{docId} {
       allow read: if isAuthenticated();
@@ -407,6 +409,7 @@ service cloud.firestore {
         request.resource.data.keys().hasOnly(['nombre_estado']) &&
         request.resource.data.nombre_estado in [
           'Borrador',
+          'Devuelto',
           'En Revisión',
           'Aprobado',
           'Rechazado',
@@ -446,7 +449,8 @@ service cloud.firestore {
     }
     match /tipos_requerimientos/{docId} {
       allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
+      allow create: if isAuthenticated();
+      allow update, delete: if false;
     }
     match /modelo/{docId} {
       allow read: if isAuthenticated();
@@ -459,14 +463,13 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() &&
         request.resource.data.id_creador == request.auth.uid;
-      allow update: if isAuthenticated() &&
+      allow update: if isAuthenticated() && (
         (
-          (
-            !resource.data.keys().hasAny(['id_creador']) &&
-            !request.resource.data.keys().hasAny(['id_creador'])
-          ) ||
+          resource.data.get('id_creador', null) == request.auth.uid &&
           request.resource.data.id_creador == resource.data.id_creador
-        );
+        ) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['en_colaboracion'])
+      );
       allow delete: if isAuthenticated() &&
         resource.data.get('id_creador', null) == request.auth.uid;
 
@@ -876,7 +879,11 @@ service cloud.firestore {
         esEdicionEnFlujoNormal(request.resource.data) ||
         esRenumeracion(request.resource.data)
       );
-      allow delete: if isAuthenticated();
+      allow delete: if isAuthenticated() && (
+        esMiembroDelProyecto(resource.data.id_proyecto, request.auth.uid) ||
+        esMiembroDeEquipoEnProyecto(resource.data.id_proyecto, resource.data.id_equipo, request.auth.uid) ||
+        !exists(/databases/$(database)/documents/proyecto/$(resource.data.id_proyecto))
+      );
 
       // Comentarios del requerimiento (KAN-27).
       //
