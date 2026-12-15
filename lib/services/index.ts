@@ -7,4 +7,3 @@ export * from './requerimientos-service';
 export * from './comentarios-service';
 export * from './patrones-service';
 export * from './contexto-service';
-export * from './ai-keys-service';

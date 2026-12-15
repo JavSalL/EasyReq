@@ -66,11 +66,52 @@ export const NATURALEZAS_PROYECTO_INICIALES = [
 
 // ==========================================
 // SEEDING DE CATÁLOGOS BASE
-// (Replica el contenido original de supabase_migration_v3.sql)
+// (Siembra idempotente de catálogos iniciales en Firestore)
 // ==========================================
 let seedingPromise: Promise<void> | null = null;
 let asegurarAprobacionPromise: Promise<void> | null = null;
 let asegurarProyectoPromise: Promise<void> | null = null;
+
+// Caché en memoria de sesión para catálogos casi estáticos (evita re-lecturas entre vistas).
+// Solo se guarda cuando hay datos; los errores o lecturas vacías no se congelan.
+const cacheCatalogos = new Map<string, unknown>();
+const cacheEnVuelo = new Map<string, Promise<unknown>>();
+
+export function invalidarCacheCatalogos(clave?: string): void {
+  if (clave) {
+    cacheCatalogos.delete(clave);
+    cacheEnVuelo.delete(clave);
+  } else {
+    cacheCatalogos.clear();
+    cacheEnVuelo.clear();
+  }
+}
+
+async function conCacheCatalogo<T>(
+  clave: string,
+  lector: () => Promise<T>,
+  tieneDatos: (valor: T) => boolean
+): Promise<T> {
+  if (cacheCatalogos.has(clave)) {
+    return cacheCatalogos.get(clave) as T;
+  }
+  const pendiente = cacheEnVuelo.get(clave) as Promise<T> | undefined;
+  if (pendiente) return pendiente;
+
+  const promesa = lector()
+    .then((valor) => {
+      if (tieneDatos(valor)) {
+        cacheCatalogos.set(clave, valor);
+      }
+      return valor;
+    })
+    .finally(() => {
+      cacheEnVuelo.delete(clave);
+    });
+
+  cacheEnVuelo.set(clave, promesa);
+  return promesa;
+}
 
 /**
  * Inserta un registro en un catálogo solo si la consulta confirma sin errores que
@@ -94,6 +135,7 @@ async function asegurarEntradaCatalogo(
   const snap = await getDocs(q);
   if (snap.empty) {
     await addDoc(collection(db, coleccion), { [campo]: nombre });
+    invalidarCacheCatalogos();
     console.log(`Catálogo ${coleccion}: añadido "${nombre}".`);
   }
 }
@@ -395,186 +437,240 @@ export async function asegurarCatalogosAprobacion(): Promise<void> {
 // CATÁLOGOS (GETTERS)
 // ==========================================
 export async function getProfesiones(): Promise<Profesion[]> {
-  try {
-    const snap = await getDocs(collection(db, 'profesiones'));
-    const vistos = new Set<string>();
-    const unicos: Profesion[] = [];
-    for (const d of snap.docs) {
-      const data = d.data();
-      const nombre = (data.nombre || '').trim().toLowerCase();
-      if (!nombre || vistos.has(nombre)) continue;
-      vistos.add(nombre);
-      unicos.push({ id: d.id, nombre: (data.nombre as string) || '' });
-    }
-    return unicos;
-  } catch (e) {
-    console.error('Error fetching profesiones:', e);
-    return [];
-  }
+  return conCacheCatalogo(
+    'profesiones',
+    async () => {
+      try {
+        const snap = await getDocs(collection(db, 'profesiones'));
+        const vistos = new Set<string>();
+        const unicos: Profesion[] = [];
+        for (const d of snap.docs) {
+          const data = d.data();
+          const nombre = (data.nombre || '').trim().toLowerCase();
+          if (!nombre || vistos.has(nombre)) continue;
+          vistos.add(nombre);
+          unicos.push({ id: d.id, nombre: (data.nombre as string) || '' });
+        }
+        return unicos;
+      } catch (e) {
+        console.error('Error fetching profesiones:', e);
+        return [];
+      }
+    },
+    (lista) => lista.length > 0
+  );
 }
 
 export async function getTiposSistema(): Promise<TipoSistema[]> {
-  try {
-    const snap = await getDocs(collection(db, 'tipos_sistema'));
-    const vistos = new Set<string>();
-    const unicos: TipoSistema[] = [];
-    for (const d of snap.docs) {
-      const data = d.data();
-      const nombre = (data.nombre || '').trim().toLowerCase();
-      if (!nombre || vistos.has(nombre)) continue;
-      vistos.add(nombre);
-      unicos.push({ id: d.id, nombre: (data.nombre as string) || '' });
-    }
-    return unicos;
-  } catch (e) {
-    console.error('Error fetching tipos_sistema:', e);
-    return [];
-  }
+  return conCacheCatalogo(
+    'tipos_sistema',
+    async () => {
+      try {
+        const snap = await getDocs(collection(db, 'tipos_sistema'));
+        const vistos = new Set<string>();
+        const unicos: TipoSistema[] = [];
+        for (const d of snap.docs) {
+          const data = d.data();
+          const nombre = (data.nombre || '').trim().toLowerCase();
+          if (!nombre || vistos.has(nombre)) continue;
+          vistos.add(nombre);
+          unicos.push({ id: d.id, nombre: (data.nombre as string) || '' });
+        }
+        return unicos;
+      } catch (e) {
+        console.error('Error fetching tipos_sistema:', e);
+        return [];
+      }
+    },
+    (lista) => lista.length > 0
+  );
 }
 
 export async function getRoles(): Promise<Rol[]> {
-  try {
-    const snap = await getDocs(collection(db, 'roles'));
-    const vistos = new Set<string>();
-    const unicos: Rol[] = [];
-    for (const d of snap.docs) {
-      const data = d.data();
-      const nombre = (data.nombre_rol || '').trim().toLowerCase();
-      if (!nombre || vistos.has(nombre)) continue;
-      vistos.add(nombre);
-      unicos.push({ id: d.id, nombre_rol: (data.nombre_rol as string) || '' });
-    }
-    return unicos;
-  } catch (e) {
-    console.error('Error fetching roles:', e);
-    return [];
-  }
+  return conCacheCatalogo(
+    'roles',
+    async () => {
+      try {
+        const snap = await getDocs(collection(db, 'roles'));
+        const vistos = new Set<string>();
+        const unicos: Rol[] = [];
+        for (const d of snap.docs) {
+          const data = d.data();
+          const nombre = (data.nombre_rol || '').trim().toLowerCase();
+          if (!nombre || vistos.has(nombre)) continue;
+          vistos.add(nombre);
+          unicos.push({ id: d.id, nombre_rol: (data.nombre_rol as string) || '' });
+        }
+        return unicos;
+      } catch (e) {
+        console.error('Error fetching roles:', e);
+        return [];
+      }
+    },
+    (lista) => lista.length > 0
+  );
 }
 
 export async function getEstados(): Promise<Estado[]> {
-  try {
-    const snap = await getDocs(collection(db, 'estados'));
-    const vistos = new Set<string>();
-    const unicos: Estado[] = [];
-    for (const d of snap.docs) {
-      const data = d.data();
-      const nombre = (data.nombre_estado || '').trim().toLowerCase();
-      if (!nombre || vistos.has(nombre)) continue;
-      vistos.add(nombre);
-      unicos.push({ id: d.id, nombre_estado: (data.nombre_estado as string) || '' });
-    }
-    return unicos;
-  } catch (e) {
-    console.error('Error fetching estados:', e);
-    return [];
-  }
+  return conCacheCatalogo(
+    'estados',
+    async () => {
+      try {
+        const snap = await getDocs(collection(db, 'estados'));
+        const vistos = new Set<string>();
+        const unicos: Estado[] = [];
+        for (const d of snap.docs) {
+          const data = d.data();
+          const nombre = (data.nombre_estado || '').trim().toLowerCase();
+          if (!nombre || vistos.has(nombre)) continue;
+          vistos.add(nombre);
+          unicos.push({ id: d.id, nombre_estado: (data.nombre_estado as string) || '' });
+        }
+        return unicos;
+      } catch (e) {
+        console.error('Error fetching estados:', e);
+        return [];
+      }
+    },
+    (lista) => lista.length > 0
+  );
 }
 
 export async function getModalidades(): Promise<Modalidad[]> {
-  try {
-    const snap = await getDocs(collection(db, 'modalidades'));
-    const vistos = new Set<string>();
-    const unicos: Modalidad[] = [];
-    for (const d of snap.docs) {
-      const data = d.data();
-      const nombre = (data.nombre_modalidad || '').trim().toLowerCase();
-      if (!nombre || vistos.has(nombre)) continue;
-      vistos.add(nombre);
-      unicos.push({ id: d.id, nombre_modalidad: (data.nombre_modalidad as string) || '' });
-    }
-    return unicos;
-  } catch (e) {
-    console.error('Error fetching modalidades:', e);
-    return [];
-  }
+  return conCacheCatalogo(
+    'modalidades',
+    async () => {
+      try {
+        const snap = await getDocs(collection(db, 'modalidades'));
+        const vistos = new Set<string>();
+        const unicos: Modalidad[] = [];
+        for (const d of snap.docs) {
+          const data = d.data();
+          const nombre = (data.nombre_modalidad || '').trim().toLowerCase();
+          if (!nombre || vistos.has(nombre)) continue;
+          vistos.add(nombre);
+          unicos.push({ id: d.id, nombre_modalidad: (data.nombre_modalidad as string) || '' });
+        }
+        return unicos;
+      } catch (e) {
+        console.error('Error fetching modalidades:', e);
+        return [];
+      }
+    },
+    (lista) => lista.length > 0
+  );
 }
 
 export async function getTiposRequerimientos(): Promise<TipoRequerimiento[]> {
-  try {
-    const snap = await getDocs(collection(db, 'tipos_requerimientos'));
-    const vistos = new Set<string>();
-    const unicos: TipoRequerimiento[] = [];
-    for (const d of snap.docs) {
-      const data = d.data();
-      const nombre = (data.nombre || '').trim().toLowerCase();
-      if (!nombre || vistos.has(nombre)) continue;
-      vistos.add(nombre);
-      unicos.push({ tipo_req: d.id, nombre: (data.nombre as string) || '' });
-    }
-    return unicos;
-  } catch (e) {
-    console.error('Error fetching tipos_requerimientos:', e);
-    return [];
-  }
+  return conCacheCatalogo(
+    'tipos_requerimientos',
+    async () => {
+      try {
+        const snap = await getDocs(collection(db, 'tipos_requerimientos'));
+        const vistos = new Set<string>();
+        const unicos: TipoRequerimiento[] = [];
+        for (const d of snap.docs) {
+          const data = d.data();
+          const nombre = (data.nombre || '').trim().toLowerCase();
+          if (!nombre || vistos.has(nombre)) continue;
+          vistos.add(nombre);
+          unicos.push({ tipo_req: d.id, nombre: (data.nombre as string) || '' });
+        }
+        return unicos;
+      } catch (e) {
+        console.error('Error fetching tipos_requerimientos:', e);
+        return [];
+      }
+    },
+    (lista) => lista.length > 0
+  );
 }
 
 export async function getModelos(): Promise<Modelo[]> {
-  try {
-    const snap = await getDocs(collection(db, 'modelo'));
-    const vistos = new Set<string>();
-    const unicos: Modelo[] = [];
-    for (const d of snap.docs) {
-      const data = d.data();
-      const nombre = (data.nombre || '').trim().toLowerCase();
-      if (!nombre || vistos.has(nombre)) continue;
-      vistos.add(nombre);
-      unicos.push({
-        id: d.id,
-        nombre: (data.nombre as string) || '',
-        ...(typeof data.descripcion === 'string' ? { descripcion: data.descripcion } : {})
-      });
-    }
-    return unicos;
-  } catch (e) {
-    console.error('Error fetching modelos:', e);
-    return [];
-  }
+  return conCacheCatalogo(
+    'modelo',
+    async () => {
+      try {
+        const snap = await getDocs(collection(db, 'modelo'));
+        const vistos = new Set<string>();
+        const unicos: Modelo[] = [];
+        for (const d of snap.docs) {
+          const data = d.data();
+          const nombre = (data.nombre || '').trim().toLowerCase();
+          if (!nombre || vistos.has(nombre)) continue;
+          vistos.add(nombre);
+          unicos.push({
+            id: d.id,
+            nombre: (data.nombre as string) || '',
+            ...(typeof data.descripcion === 'string' ? { descripcion: data.descripcion } : {})
+          });
+        }
+        return unicos;
+      } catch (e) {
+        console.error('Error fetching modelos:', e);
+        return [];
+      }
+    },
+    (lista) => lista.length > 0
+  );
 }
 
 export async function getEstadosProyecto(): Promise<EstadoProyecto[]> {
-  try {
-    let snap = await getDocs(collection(db, 'estado_proyecto'));
-    if (snap.empty) {
-      await asegurarCatalogosProyecto();
-      snap = await getDocs(collection(db, 'estado_proyecto'));
-    }
-    const vistos = new Set<string>();
-    const unicos: EstadoProyecto[] = [];
-    for (const d of snap.docs) {
-      const nombre = String(d.data().nombre_estado ?? '').trim();
-      const clave = nombre.toLowerCase();
-      if (!clave || vistos.has(clave)) continue;
-      vistos.add(clave);
-      unicos.push({ id: d.id, nombre_estado: nombre });
-    }
-    return unicos;
-  } catch (e) {
-    console.error('Error fetching estado_proyecto:', e);
-    return [];
-  }
+  return conCacheCatalogo(
+    'estado_proyecto',
+    async () => {
+      try {
+        let snap = await getDocs(collection(db, 'estado_proyecto'));
+        if (snap.empty) {
+          await asegurarCatalogosProyecto();
+          snap = await getDocs(collection(db, 'estado_proyecto'));
+        }
+        const vistos = new Set<string>();
+        const unicos: EstadoProyecto[] = [];
+        for (const d of snap.docs) {
+          const nombre = String(d.data().nombre_estado ?? '').trim();
+          const clave = nombre.toLowerCase();
+          if (!clave || vistos.has(clave)) continue;
+          vistos.add(clave);
+          unicos.push({ id: d.id, nombre_estado: nombre });
+        }
+        return unicos;
+      } catch (e) {
+        console.error('Error fetching estado_proyecto:', e);
+        return [];
+      }
+    },
+    (lista) => lista.length > 0
+  );
 }
 
 export async function getNaturalezasProyecto(): Promise<NaturalezaProyecto[]> {
-  try {
-    let snap = await getDocs(collection(db, 'naturaleza_proyecto'));
-    if (snap.empty) {
-      await asegurarCatalogosProyecto();
-      snap = await getDocs(collection(db, 'naturaleza_proyecto'));
-    }
-    const vistos = new Set<string>();
-    const unicos: NaturalezaProyecto[] = [];
-    for (const d of snap.docs) {
-      const nombre = String(d.data().nombre_naturaleza ?? '').trim();
-      const clave = nombre.toLowerCase();
-      if (!clave || vistos.has(clave)) continue;
-      vistos.add(clave);
-      unicos.push({ id: d.id, nombre_naturaleza: nombre });
-    }
-    return unicos;
-  } catch (e) {
-    console.error('Error fetching naturaleza_proyecto:', e);
-    return [];
-  }
+  return conCacheCatalogo(
+    'naturaleza_proyecto',
+    async () => {
+      try {
+        let snap = await getDocs(collection(db, 'naturaleza_proyecto'));
+        if (snap.empty) {
+          await asegurarCatalogosProyecto();
+          snap = await getDocs(collection(db, 'naturaleza_proyecto'));
+        }
+        const vistos = new Set<string>();
+        const unicos: NaturalezaProyecto[] = [];
+        for (const d of snap.docs) {
+          const nombre = String(d.data().nombre_naturaleza ?? '').trim();
+          const clave = nombre.toLowerCase();
+          if (!clave || vistos.has(clave)) continue;
+          vistos.add(clave);
+          unicos.push({ id: d.id, nombre_naturaleza: nombre });
+        }
+        return unicos;
+      } catch (e) {
+        console.error('Error fetching naturaleza_proyecto:', e);
+        return [];
+      }
+    },
+    (lista) => lista.length > 0
+  );
 }
 
 /**
@@ -583,26 +679,32 @@ export async function getNaturalezasProyecto(): Promise<NaturalezaProyecto[]> {
  * duplicado en la base de datos se resuelva al modelo correspondiente.
  */
 export async function getMapaModelosCanonicos(): Promise<Map<string, Modelo>> {
-  try {
-    const snap = await getDocs(collection(db, 'modelo'));
-    const canonicosPorNombre = new Map<string, Modelo>();
-    const mapaIdACanonico = new Map<string, Modelo>();
+  return conCacheCatalogo(
+    'mapa_modelos_canonicos',
+    async () => {
+      try {
+        const snap = await getDocs(collection(db, 'modelo'));
+        const canonicosPorNombre = new Map<string, Modelo>();
+        const mapaIdACanonico = new Map<string, Modelo>();
 
-    for (const d of snap.docs) {
-      const data = d.data();
-      const nombre = (data.nombre || '').trim().toLowerCase();
-      if (!canonicosPorNombre.has(nombre)) {
-        canonicosPorNombre.set(nombre, {
-          id: d.id,
-          nombre: (data.nombre as string) || '',
-          ...(typeof data.descripcion === 'string' ? { descripcion: data.descripcion } : {})
-        });
+        for (const d of snap.docs) {
+          const data = d.data();
+          const nombre = (data.nombre || '').trim().toLowerCase();
+          if (!canonicosPorNombre.has(nombre)) {
+            canonicosPorNombre.set(nombre, {
+              id: d.id,
+              nombre: (data.nombre as string) || '',
+              ...(typeof data.descripcion === 'string' ? { descripcion: data.descripcion } : {})
+            });
+          }
+          mapaIdACanonico.set(d.id, canonicosPorNombre.get(nombre)!);
+        }
+        return mapaIdACanonico;
+      } catch (e) {
+        console.error('Error fetching mapa modelos canónicos:', e);
+        return new Map();
       }
-      mapaIdACanonico.set(d.id, canonicosPorNombre.get(nombre)!);
-    }
-    return mapaIdACanonico;
-  } catch (e) {
-    console.error('Error fetching mapa modelos canónicos:', e);
-    return new Map();
-  }
+    },
+    (mapa) => mapa.size > 0
+  );
 }

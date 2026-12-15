@@ -13,7 +13,7 @@ público y esos documentos son confidenciales: aquí solo se citan por su códig
 | `app/`, `components/`, `lib/`, `public/` | Código de la aplicación web (Next.js) | EASYREQ-COD-01 |
 | `workers/ai-proxy/` | Worker de Cloudflare que llama a la IA (código, esquema y migraciones) | EASYREQ-COD-02 |
 | `firestore.rules` | Reglas de seguridad de Cloud Firestore | EASYREQ-CFG-01 |
-| `*.sql`, `supasql.txt`, `workers/ai-proxy/schema.sql`, `workers/ai-proxy/migrations/` | Scripts de base de datos (Supabase y D1) | EASYREQ-BD-01 |
+| `workers/ai-proxy/schema.sql`, `workers/ai-proxy/migrations/` | Scripts de base de datos (D1) | EASYREQ-BD-01 |
 | `.env.example`, `workers/ai-proxy/.dev.vars.example`, `firebase*.json`, `.firebaserc`, `next.config.ts`, `package*.json`, `tsconfig.json`, `eslint.config.mjs`, `postcss.config.mjs` | Configuración del entorno y de la compilación | EASYREQ-CFG-02 |
 | `tests/reglas/` | Pruebas automatizadas de `firestore.rules` (IND-03) | EASYREQ-PRU-01 |
 | `CONTRIBUTING.md`, `CONFIGURACION.md`, `DESIGN.md` | Modo de trabajo, este archivo y guía de diseño de la interfaz | EASYREQ-DOC-01 |
