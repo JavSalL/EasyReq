@@ -10,7 +10,8 @@ interface PropsModalAtajosRequerimientos {
 const ATAJOS_LISTA: Array<[string, string]> = [
   ['J / K', 'Bajar o subir por la lista'],
   ['A', 'Aprobar el requerimiento marcado (si eres líder)'],
-  ['R', 'Devolverlo a su autor (si eres líder)'],
+  ['D', 'Devolverlo a su autor para corrección (si eres líder)'],
+  ['R', 'Rechazarlo definitivamente (si eres líder)'],
   ['E', 'Editarlo'],
   ['C', 'Ver sus comentarios'],
   ['N', 'Nuevo requerimiento'],

@@ -7,14 +7,42 @@ import {
   deleteDoc,
   query,
   where,
+  documentId,
   writeBatch,
   runTransaction,
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { Colaboracion, ColaboracionProyecto, UUID } from '../database.types';
 
+const MAX_EN_UNA_IN = 30;
+
 export function getColaboracionProyectoId(id_colaboracion: string, id_proyecto: string): string {
   return `${id_colaboracion}_${id_proyecto}`;
+}
+
+/**
+ * Agrupa las colaboraciones existentes por `id_proyecto` a partir de la relación
+ * N:M `colaboracion_proyecto`, evitando lecturas adicionales en Firestore.
+ */
+export function mapearColaboracionesPorProyecto(
+  colaboraciones: Colaboracion[],
+  relaciones: ColaboracionProyecto[]
+): Map<string, Colaboracion[]> {
+  const colabPorId = new Map(colaboraciones.map(c => [c.id, c]));
+  const porProyecto = new Map<string, Colaboracion[]>();
+
+  for (const rel of relaciones) {
+    if (!rel.id_proyecto || !rel.id_colaboracion) continue;
+    const colab = colabPorId.get(rel.id_colaboracion);
+    if (!colab) continue;
+    const lista = porProyecto.get(rel.id_proyecto) ?? [];
+    if (!lista.some(c => c.id === colab.id)) {
+      lista.push(colab);
+      porProyecto.set(rel.id_proyecto, lista);
+    }
+  }
+
+  return porProyecto;
 }
 
 function mapearColaboracion(id: string, data: Record<string, unknown>): Colaboracion {
@@ -164,6 +192,36 @@ export async function getColaboracionProyectos(id_colaboracion?: string): Promis
     }));
   } catch (e) {
     console.error('Error fetching colaboracion_proyecto:', e);
+    return [];
+  }
+}
+
+export async function getColaboracionesDeProyecto(id_proyecto: string): Promise<Colaboracion[]> {
+  if (!id_proyecto) return [];
+  try {
+    const relSnap = await getDocs(
+      query(collection(db, 'colaboracion_proyecto'), where('id_proyecto', '==', id_proyecto))
+    );
+    const ids = [
+      ...new Set(
+        relSnap.docs
+          .map(d => d.data().id_colaboracion as string | undefined)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
+    if (ids.length === 0) return [];
+
+    const resultado: Colaboracion[] = [];
+    for (let i = 0; i < ids.length; i += MAX_EN_UNA_IN) {
+      const lote = ids.slice(i, i + MAX_EN_UNA_IN);
+      const snap = await getDocs(
+        query(collection(db, 'colaboracion'), where(documentId(), 'in', lote))
+      );
+      resultado.push(...snap.docs.map(d => mapearColaboracion(d.id, d.data())));
+    }
+    return resultado;
+  } catch (e) {
+    console.error('Error fetching colaboraciones del proyecto:', e);
     return [];
   }
 }

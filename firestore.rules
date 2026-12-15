@@ -261,6 +261,13 @@ service cloud.firestore {
         get(estadoPath).data.nombre_estado == 'Aprobado';
     }
 
+    function esEstadoDevuelto(estadoId) {
+      let estadoPath = /databases/$(database)/documents/estados/$(estadoId);
+      return estadoId != null &&
+        exists(estadoPath) &&
+        get(estadoPath).data.nombre_estado == 'Devuelto';
+    }
+
     function esEstadoRechazado(estadoId) {
       let estadoPath = /databases/$(database)/documents/estados/$(estadoId);
       return estadoId != null &&
@@ -320,10 +327,14 @@ service cloud.firestore {
     // Un requerimiento se actualiza por UNA de estas cinco situaciones. Se
     // declaran por separado para que se lea cuál es cuál.
 
-    // 1. El autor corrige el suyo y lo devuelve a espera.
+    // 1. El autor corrige el suyo y lo devuelve a espera (solo en Pendiente o Devuelto).
     function esReenvioDelAutor(data) {
       return isAuthenticated() &&
         resource.data.id_autor == request.auth.uid &&
+        (
+          esEstadoPendienteAprobacion(resource.data.id_estado) ||
+          esEstadoDevuelto(resource.data.id_estado)
+        ) &&
         !data.diff(resource.data).affectedKeys().hasAny([
           'id_autor', 'id_proyecto', 'id_equipo', 'id_aprobador', 'numero', 'codigo'
         ]) &&
@@ -333,25 +344,33 @@ service cloud.firestore {
         );
     }
 
-    // 2. El líder del equipo (evaluado en el ámbito del proyecto) aprueba o rechaza.
+    // 2. El líder del equipo (evaluado en el ámbito del proyecto) aprueba, devuelve o rechaza.
     function esDecisionDelAprobador(data) {
       return esAprobadorEnProyecto(resource.data.id_proyecto, resource.data.id_equipo, request.auth.uid) &&
         esEstadoPendienteAprobacion(resource.data.id_estado) &&
         data.diff(resource.data).affectedKeys().hasOnly(['id_estado', 'id_aprobador']) &&
-        (esEstadoAprobado(data.id_estado) || esEstadoRechazado(data.id_estado)) &&
+        (
+          esEstadoAprobado(data.id_estado) ||
+          esEstadoDevuelto(data.id_estado) ||
+          esEstadoRechazado(data.id_estado)
+        ) &&
         (esEstadoAprobado(data.id_estado)
           ? data.id_aprobador == request.auth.uid
           : data.id_aprobador == null);
     }
 
-    // 3. Superada la aprobación, el requerimiento vuelve al flujo normal y se edita
-    // por cualquier miembro activo del proyecto o del equipo del requerimiento.
+    // 3. Superada la aprobación (Aprobado / Implementado), solo el líder del equipo
+    // del requerimiento o el creador del proyecto puede editar, marcar implementado o reabrir.
     function esEdicionEnFlujoNormal(data) {
       return (
-          esMiembroDeEquipoEnProyecto(resource.data.id_proyecto, resource.data.id_equipo, request.auth.uid) ||
-          esMiembroDelProyecto(resource.data.id_proyecto, request.auth.uid)
+          isProjectCreator(resource.data.id_proyecto, request.auth.uid) ||
+          (
+            resource.data.get('id_equipo', null) != null &&
+            isProjectTeamLeaderUser(resource.data.id_proyecto, resource.data.id_equipo, request.auth.uid)
+          )
         ) &&
         !esEstadoPendienteAprobacion(resource.data.id_estado) &&
+        !esEstadoDevuelto(resource.data.id_estado) &&
         !esEstadoRechazado(resource.data.id_estado) &&
         !data.diff(resource.data).affectedKeys().hasAny([
           'id_autor', 'id_proyecto', 'id_equipo'
@@ -410,7 +429,6 @@ service cloud.firestore {
         request.resource.data.nombre_estado in [
           'Borrador',
           'Devuelto',
-          'En Revisión',
           'Aprobado',
           'Rechazado',
           'Implementado',
@@ -468,7 +486,13 @@ service cloud.firestore {
           resource.data.get('id_creador', null) == request.auth.uid &&
           request.resource.data.id_creador == resource.data.id_creador
         ) ||
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['en_colaboracion'])
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['en_colaboracion']) ||
+        (
+          esMiembroDelProyecto(proyectoId, request.auth.uid) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contador_requerimientos']) &&
+          request.resource.data.contador_requerimientos is int &&
+          request.resource.data.contador_requerimientos >= 0
+        )
       );
       allow delete: if isAuthenticated() &&
         resource.data.get('id_creador', null) == request.auth.uid;
@@ -880,8 +904,18 @@ service cloud.firestore {
         esRenumeracion(request.resource.data)
       );
       allow delete: if isAuthenticated() && (
-        esMiembroDelProyecto(resource.data.id_proyecto, request.auth.uid) ||
-        esMiembroDeEquipoEnProyecto(resource.data.id_proyecto, resource.data.id_equipo, request.auth.uid) ||
+        isProjectCreator(resource.data.id_proyecto, request.auth.uid) ||
+        (
+          resource.data.get('id_equipo', null) != null &&
+          isProjectTeamLeaderUser(resource.data.id_proyecto, resource.data.id_equipo, request.auth.uid)
+        ) ||
+        (
+          resource.data.get('id_autor', null) == request.auth.uid &&
+          (
+            esEstadoPendienteAprobacion(resource.data.id_estado) ||
+            esEstadoDevuelto(resource.data.id_estado)
+          )
+        ) ||
         !exists(/databases/$(database)/documents/proyecto/$(resource.data.id_proyecto))
       );
 

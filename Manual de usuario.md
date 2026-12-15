@@ -46,8 +46,9 @@ Guía completa para analistas, líderes de equipo y desarrolladores que usan **E
 stateDiagram-v2
     [*] --> Pendiente: Se registra
     Pendiente --> Aprobado: El líder aprueba
-    Pendiente --> Rechazado: El líder devuelve
-    Rechazado --> Pendiente: El autor corrige y reenvía
+    Pendiente --> Devuelto: El líder devuelve
+    Pendiente --> Rechazado: El líder rechaza
+    Devuelto --> Pendiente: El autor corrige y reenvía
     Aprobado --> Implementado: Se marca como implementado
     Implementado --> Aprobado: Se reabre
     state "Pendiente de aprobación" as Pendiente
@@ -177,7 +178,7 @@ La **campana** de la barra superior muestra las invitaciones para unirte a un eq
 
 Al entrar a un proyecto verás tres pestañas: **Requerimientos**, **Equipos** y **Contexto**, cada una con su contador. En la lista:
 
-- **Estados:** el control segmentado filtra por *Todos*, *Pendiente de aprobación*, *Rechazado*, *Aprobado*, *En Revisión*, *Devuelto* e *Implementado*, con el número de requerimientos de cada uno.
+- **Estados:** el control segmentado filtra por *Todos*, *Pendiente de aprobación*, *Devuelto*, *Rechazado*, *Aprobado* e *Implementado*, con el número de requerimientos de cada uno.
 - **Buscador:** busca por texto del enunciado o por número (`REQ-014` o `14`).
 - **Cada fila** muestra el identificador (clic para copiarlo), el estado, el enunciado, la clasificación (módulo, tipo, prioridad, modelo y modalidad), el autor, quién aprobó y la fecha.
 - **Acciones de la fila:** comentarios (con contador), editar, aprobar/devolver o marcar implementado según tu rol, y el menú **⋯**.
@@ -212,7 +213,8 @@ Pulsa `?` (o **Atajos**) para ver la lista de atajos:
 | --- | --- |
 | `J` / `K` | Bajar o subir por la lista |
 | `A` | Aprobar el requerimiento marcado (si eres líder) |
-| `R` | Devolverlo a su autor (si eres líder) |
+| `D` | Devolverlo a su autor para corrección (si eres líder) |
+| `R` | Rechazarlo definitivamente (si eres líder) |
 | `E` | Editarlo |
 | `C` | Ver sus comentarios |
 | `N` | Nuevo requerimiento |
@@ -248,9 +250,9 @@ Cada requerimiento recibe un identificador consecutivo (`REQ-001`, `REQ-002`…)
 
 **Editar:** pulsa el lápiz de la fila.
 
-- Si el requerimiento está *Pendiente de aprobación*, no se puede editar hasta que el líder decida.
-- Si está *Rechazado*, solo su autor puede corregirlo.
-- Una vez *Aprobado*, cualquier miembro del proyecto puede editarlo.
+- Si está *Pendiente de aprobación* o *Devuelto*, solo su autor puede corregirlo.
+- Si está *Rechazado*, es definitivo y no se puede editar ni reenviar.
+- Una vez *Aprobado* o *Implementado*, solo el líder del equipo del requerimiento o el creador del proyecto puede editarlo.
 
 ---
 
@@ -329,18 +331,19 @@ La pestaña **Contexto** guarda documentos que la IA toma como referencia al gen
 
 ## 13. Aprobación, comentarios e historial
 
-### 13.1 Aprobar o devolver
+### 13.1 Aprobar, devolver o rechazar
 
-El **líder del equipo** del requerimiento ve dos botones en la fila (o usa `A` y `R`):
+El **líder del equipo** del requerimiento ve tres botones en la fila (o usa `A`, `D` y `R`):
 
 - ✔ **Aprobar:** pasa a *Aprobado*, queda registrado quién aprobó.
-- ✖ **Devolver:** pasa a *Rechazado* para que el autor lo corrija.
+- ↩ **Devolver:** pasa a *Devuelto* para que el autor lo corrija y vuelva a enviarlo.
+- ✖ **Rechazar:** pasa a *Rechazado* de forma definitiva (no se puede editar ni reenviar).
 
 Nadie puede aprobar sus propios requerimientos a menos que, además, sea líder del equipo asignado.
 
 Si fue devuelto, su **autor** lo corrige y pulsa **Reenviar a aprobación**: vuelve a *Pendiente de aprobación*.
 
-Un requerimiento *Aprobado* puede marcarse como **Implementado** cuando el desarrollo termina y **reabrirse** para volver a *Aprobado*.
+Un requerimiento *Aprobado* puede marcarse como **Implementado** por el líder del equipo o el creador del proyecto cuando el desarrollo termina, y **reabrirse** para volver a *Aprobado*.
 
 ### 13.2 Comentarios
 
@@ -415,10 +418,10 @@ EasyReq también se puede **instalar como aplicación** desde el navegador.
 | Gestionar integrantes y roles de un equipo | Su líder |
 | Ajustes locales de integrantes en un proyecto | El creador del proyecto y el líder del equipo |
 | Crear e insertar requerimientos, generar con IA | Miembros del proyecto |
-| Editar un requerimiento pendiente | Nadie: debe decidir primero el líder |
-| Corregir y reenviar un requerimiento rechazado | Solo su autor |
-| **Aprobar o devolver** un requerimiento | **Solo el líder del equipo del requerimiento** |
-| Editar, implementar o reabrir un requerimiento aprobado | Miembros del proyecto |
+| Corregir un requerimiento pendiente o devuelto | Solo su autor |
+| Reenviar un requerimiento devuelto a aprobación | Solo su autor |
+| **Aprobar, devolver o rechazar** un requerimiento | **Solo el líder del equipo del requerimiento** |
+| Editar, implementar, reabrir o eliminar un requerimiento aprobado/implementado | Líder del equipo del requerimiento o creador del proyecto |
 | Comentar, ver el historial y restaurar versiones | Miembros del proyecto |
 | Eliminar comentarios ajenos | El creador del proyecto |
 | Subir y organizar documentos de contexto | Miembros del proyecto |
