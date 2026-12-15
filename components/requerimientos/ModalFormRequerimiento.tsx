@@ -311,8 +311,25 @@ export default function ModalFormRequerimiento({
       : null;
   };
 
-  const opcionesIA = () => ({
+  /**
+   * DF-0006: al generar varios se mandan todas las variantes del modelo elegido (las 7 de EARS, por
+   * ejemplo) para que cada requerimiento use la que le corresponde. Al generar uno solo manda el
+   * patrón elegido.
+   */
+  const variantesDelModelo = () =>
+    patronesFiltrados
+      .filter((p) => p.nombre?.trim() && p.promt?.trim())
+      .map((p) => ({ nombre: p.nombre.trim(), patron: p.promt.trim() }));
+
+  /** Patrón que corresponde a la variante que usó la IA; si no la reconoce, el elegido. */
+  const idPatronDeVariante = (variante?: string) =>
+    (variante && patronesFiltrados.find((p) => p.nombre?.trim() === variante.trim())?.patron_id) ||
+    formData.id_patron_seleccionado ||
+    null;
+
+  const opcionesIA = (varios = false) => ({
     pattern: patronSeleccionado?.promt,
+    ...(varios && patronSeleccionado ? { variantes: variantesDelModelo() } : {}),
     tipo: tipoSeleccionado?.nombre,
     estrictez,
     ejemplos,
@@ -366,7 +383,7 @@ export default function ModalFormRequerimiento({
       setIsAILoading(true);
       try {
         const r = await gen.iniciarRapida(aiPrompt, {
-          ...opcionesIA(),
+          ...opcionesIA(true),
           existentes: existentesParaIA(),
         });
         if (r.cantidad === 0) {
@@ -385,7 +402,7 @@ export default function ModalFormRequerimiento({
     }
 
     const res = await gen.iniciar(aiPrompt, {
-      ...opcionesIA(),
+      ...opcionesIA(true),
       alcance: alcanceIA,
       existentes: existentesParaIA(),
     });
@@ -552,7 +569,7 @@ export default function ModalFormRequerimiento({
               formData.id_tipo_requerimiento || tipoDesdeFurps(p.type_furps),
             id_modalidad: idIA ?? (formData.id_modalidad || null),
             id_modelo: formData.id_modelo || null,
-            id_patron: formData.id_patron_seleccionado || null,
+            id_patron: idPatronDeVariante(p.variante),
             id_equipo: formData.id_equipo,
             modulo: moduloDe(p),
             origen_ia: p.origen ?? null,
