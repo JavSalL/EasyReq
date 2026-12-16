@@ -96,6 +96,20 @@ async function probarOffline(): Promise<number> {
   comprobar(!prompts.pareceTitulo('El niño navega por el menú principal con botones grandes y coloridos.', '[Actor] + [Acción] + [Objeto]'), 'con patrón, acepta un enunciado sin "debe"');
   comprobar(prompts.pareceTitulo('Instrucciones por voz en lugar de texto extenso', '[Actor] + [Acción] + [Objeto]'), 'con patrón, detecta un tema sin verbo');
   comprobar(prompts.pareceTitulo('Botones grandes y coloridos para niños pequeños en la pantalla', 'When <trigger>, the <system> shall <response>.'), 'con patrón EARS, exige "shall"');
+  comprobar(!prompts.pareceTitulo('Cuando falla el pago con tarjeta, el sistema debe avisar al usuario y conservar su carrito.', 'Cuando <condición>, el <sistema> debe <respuesta>'), 'con patrón EARS traducido, acepta "Cuando" y "debe"');
+  comprobar(!prompts.pareceTitulo('Cuando falla el pago con tarjeta, el sistema debe avisar al usuario y conservar su carrito.', 'When <trigger>, the <system> shall <response>'), 'con patrón EARS en inglés, acepta palabras clave traducidas al español');
+  comprobar(prompts.pareceTitulo('Avisos de pago fallido y conservación del carrito', 'Cuando <condición>, el <sistema> debe <respuesta>'), 'con patrón EARS traducido, detecta un título');
+  const promptEarsEnglish = buildSinglePrompt('users can rename files', {
+    pattern: 'While <state>, the <system> shall <response>',
+    estrictez: 3,
+    ejemplos: []
+  });
+  comprobar(
+    promptEarsEnglish.includes('Redacta "name" completamente en ese idioma') &&
+      promptEarsEnglish.includes('No mezcles idiomas') &&
+      promptEarsEnglish.split('IDIOMA DEL REQUERIMIENTO:').length === 2,
+    'el prompt exige un requerimiento completamente en el idioma de entrada, con la regla una sola vez'
+  );
 
   const sinTildes = prompts.corregirOrtografia('El padre debe ingresar su contrasena desde la aplicacion movil para autorizar la sesion de los ninos.');
   comprobar(sinTildes === 'El padre debe ingresar su contraseña desde la aplicación móvil para autorizar la sesión de los niños.', 'corrige tildes y eñes perdidas', sinTildes);
@@ -112,6 +126,7 @@ async function probarOffline(): Promise<number> {
   // DF-0008: restos de la plantilla
   comprobar(prompts.tieneRestosDePlantilla('The system name shall return the UUID.'), 'plantilla: detecta "system name" sin llenar');
   comprobar(prompts.tieneRestosDePlantilla('While (por definir), the sistema shall cumplir con la norma.'), 'plantilla: detecta condición "(por definir)" e idiomas mezclados');
+  comprobar(prompts.tieneRestosDePlantilla('While (to be defined), the system shall keep the cart.'), 'plantilla: detecta condición "(to be defined)" en inglés');
   comprobar(prompts.tieneRestosDePlantilla('Cuando llegue la petición, el servicio deberá devolver <system response>.'), 'plantilla: detecta un marcador <...>');
   comprobar(!prompts.tieneRestosDePlantilla('Cuando el sistema externo envíe la actividad, el servicio deberá devolver su UUID, NID y VID.'), 'plantilla: acepta un enunciado bien traducido');
   comprobar(!prompts.tieneRestosDePlantilla('When the request arrives, the service shall return the UUID, NID and VID.'), 'plantilla: acepta un enunciado en inglés');
