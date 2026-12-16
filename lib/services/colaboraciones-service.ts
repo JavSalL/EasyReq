@@ -20,6 +20,31 @@ export function getColaboracionProyectoId(id_colaboracion: string, id_proyecto: 
   return `${id_colaboracion}_${id_proyecto}`;
 }
 
+/**
+ * Agrupa las colaboraciones existentes por `id_proyecto` a partir de la relación
+ * N:M `colaboracion_proyecto`, evitando lecturas adicionales en Firestore.
+ */
+export function mapearColaboracionesPorProyecto(
+  colaboraciones: Colaboracion[],
+  relaciones: ColaboracionProyecto[]
+): Map<string, Colaboracion[]> {
+  const colabPorId = new Map(colaboraciones.map(c => [c.id, c]));
+  const porProyecto = new Map<string, Colaboracion[]>();
+
+  for (const rel of relaciones) {
+    if (!rel.id_proyecto || !rel.id_colaboracion) continue;
+    const colab = colabPorId.get(rel.id_colaboracion);
+    if (!colab) continue;
+    const lista = porProyecto.get(rel.id_proyecto) ?? [];
+    if (!lista.some(c => c.id === colab.id)) {
+      lista.push(colab);
+      porProyecto.set(rel.id_proyecto, lista);
+    }
+  }
+
+  return porProyecto;
+}
+
 function mapearColaboracion(id: string, data: Record<string, unknown>): Colaboracion {
   return {
     id,
@@ -38,18 +63,6 @@ export async function getColaboraciones(): Promise<Colaboracion[]> {
   } catch (e) {
     console.error('Error fetching colaboraciones:', e);
     return [];
-  }
-}
-
-export async function getColaboracionById(id: string): Promise<Colaboracion | null> {
-  if (!id) return null;
-  try {
-    const snap = await getDoc(doc(db, 'colaboracion', id));
-    if (!snap.exists()) return null;
-    return mapearColaboracion(snap.id, snap.data());
-  } catch (e) {
-    console.error('Error fetching colaboracion by id:', e);
-    return null;
   }
 }
 

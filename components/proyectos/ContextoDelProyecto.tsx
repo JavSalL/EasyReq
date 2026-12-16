@@ -4,11 +4,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import {
   AlertTriangle, ChevronRight, Download, Edit2, FileText, Folder, FolderInput, FolderPlus,
-  Lock, Pencil, Plus, Trash2, Upload
+  KeyRound, Lock, Pencil, Plus, RefreshCw, Trash2, Upload
 } from 'lucide-react';
 import type { ArchivoContexto, FormatoContexto, Proyecto } from '@/lib/database.types';
 import {
   actualizarTextoContexto,
+  actualizarTextoExtraidoContexto,
   crearCarpetaContexto,
   eliminarContexto,
   FORMATOS_CONTEXTO,
@@ -21,14 +22,15 @@ import {
   renombrarContexto
 } from '@/lib/firestore-service';
 import { extraerTextoPdf, AIError } from '@/lib/ai-actions';
-import { avisoColaToast } from '@/lib/aviso-cola';
+import { useMisApisIA } from '@/lib/services/ai-keys-service';
 import { useAuth } from '@/lib/firebase-auth-provider';
 import { esMiembroDelProyecto } from '@/lib/equipos-proyecto';
 import { mensajeError } from '@/lib/errores';
 import { fechaCompleta, fechaRelativa } from '@/lib/fechas';
 import { useConfirm } from '@/components/ui/ConfirmProvider';
 import { Modal, ModalBody, ModalFooter } from '@/components/ui/Modal';
-import { btnIcono, btnIconoPeligro, btnPrimario, btnSecundario, campo, etiqueta } from '@/components/ui/estilos';
+import ModalMisApis from '@/components/ia/ModalMisApis';
+import { btnIcono, btnIconoPeligro, btnPrimario, btnSecundario, btnSecundarioCompacto, campo, etiqueta } from '@/components/ui/estilos';
 import ListaEsqueleto from '@/components/ui/Esqueleto';
 
 const LIMITE_MB = MAX_BYTES_ARCHIVO / (1024 * 1024);
@@ -78,6 +80,7 @@ interface ContextoDelProyectoProps {
 export default function ContextoDelProyecto({ proyecto, onCantidad }: ContextoDelProyectoProps) {
   const confirmar = useConfirm();
   const { user } = useAuth();
+  const apisIA = useMisApisIA();
   const uid = user?.uid ?? null;
   const proyectoId = proyecto.proyecto_id;
   const puedeEditar = esMiembroDelProyecto(proyecto, uid);
@@ -92,7 +95,10 @@ export default function ContextoDelProyecto({ proyecto, onCantidad }: ContextoDe
   const [guardandoEditor, setGuardandoEditor] = useState(false);
   // Crear carpeta (item null) o cambiar el nombre de un archivo/carpeta
   const [dialogoNombre, setDialogoNombre] = useState<{ item: ArchivoContexto | null; valor: string } | null>(null);
+  const [modalApisAbierto, setModalApisAbierto] = useState(false);
+  const [reextrayendoId, setReextrayendoId] = useState<string | null>(null);
   const inputArchivosRef = useRef<HTMLInputElement>(null);
+  const sinClaveApi = !apisIA.loading && apisIA.keys.length === 0;
 
   const cargar = useCallback(async () => {
     try {
@@ -144,16 +150,33 @@ export default function ContextoDelProyecto({ proyecto, onCantidad }: ContextoDe
         const bytes = new Uint8Array(await f.arrayBuffer());
         let texto = '';
         if (formato === 'pdf') {
-          setSubiendo(`Extrayendo el texto de ${f.name}...`);
-          try {
-            texto = await extraerTextoPdf(await leerBase64(f), avisoColaToast());
-          } catch (err) {
-            toast.error(
-              `${f.name}: no se pudo extraer su texto (${err instanceof AIError ? err.message : 'error del servicio de IA'}). Se guardará igual, pero la IA no lo leerá.`,
-              { duration: 6000 }
+          if (sinClaveApi) {
+            toast(
+              `${f.name} se guardará sin texto para la IA porque aún no tienes una clave de API registrada. Registra una en «Mis APIs de IA» y pulsa «Extraer texto» en el archivo, o súbelo en .md / .txt.`,
+              { icon: '⚠️', duration: 7000 }
             );
+          } else {
+            setSubiendo(`Extrayendo el texto de ${f.name}...`);
+            let huboErrorExtraccion = false;
+            try {
+              texto = await extraerTextoPdf(await leerBase64(f), apisIA.keySeleccionadaId ?? undefined);
+            } catch (err) {
+              huboErrorExtraccion = true;
+              const esSinKey = err instanceof AIError && err.code === 'NO_API_KEY';
+              toast.error(
+                esSinKey
+                  ? `${f.name}: no se extrajo texto porque no tienes una clave de API registrada. Registra una en «Mis APIs de IA» y pulsa «Extraer texto» en el archivo.`
+                  : `${f.name}: no se pudo extraer su texto (${err instanceof AIError ? err.message : 'error del servicio de IA'}). Revisa tu clave de API o el formato del PDF; se guardará igualmente.`,
+                { duration: 7000 }
+              );
+            }
+            if (!huboErrorExtraccion && !texto.trim()) {
+              toast(
+                `${f.name} se guardó sin texto legible para la IA. Revisa que el PDF no esté vacío, protegido o escaneado solo como imagen.`,
+                { icon: '⚠️', duration: 6000 }
+              );
+            }
           }
-          if (!texto) toast(`${f.name} no tiene texto legible para la IA.`, { icon: '⚠️' });
         } else {
           texto = new TextDecoder().decode(bytes);
         }
@@ -263,6 +286,45 @@ export default function ContextoDelProyecto({ proyecto, onCantidad }: ContextoDe
     }
   };
 
+  const reextraerPdf = async (archivo: ArchivoContexto) => {
+    if (!puedeEditar || archivo.formato !== 'pdf') return;
+    if (sinClaveApi) {
+      toast('Registra primero una clave de API en «Mis APIs de IA» para extraer el texto del PDF.', {
+        icon: '⚠️',
+        duration: 5000
+      });
+      setModalApisAbierto(true);
+      return;
+    }
+    setReextrayendoId(archivo.id);
+    try {
+      const bytes = await leerBytesContexto(archivo);
+      const base64 = await leerBase64(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
+      const texto = await extraerTextoPdf(base64, apisIA.keySeleccionadaId ?? undefined);
+      if (!texto.trim()) {
+        toast(
+          `${archivo.nombre} no contiene texto legible para la IA. Revisa que el PDF no esté vacío, protegido o escaneado solo como imagen.`,
+          { icon: '⚠️', duration: 6000 }
+        );
+        return;
+      }
+      await actualizarTextoExtraidoContexto(archivo.id, texto);
+      toast.success(`Texto extraído de ${archivo.nombre}; ahora la IA podrá usarlo como contexto.`);
+      await cargar();
+    } catch (err) {
+      const esSinKey = err instanceof AIError && err.code === 'NO_API_KEY';
+      toast.error(
+        esSinKey
+          ? 'Registra primero una clave de API en «Mis APIs de IA» para extraer el texto del PDF.'
+          : `${archivo.nombre}: no se pudo extraer su texto (${err instanceof AIError ? err.message : 'error del servicio de IA'}). Revisa tu clave de API o el formato del PDF.`,
+        { duration: 7000 }
+      );
+      if (esSinKey) setModalApisAbierto(true);
+    } finally {
+      setReextrayendoId(null);
+    }
+  };
+
   // ------------------------------------------
   // Editor de archivos txt/md
   // ------------------------------------------
@@ -339,12 +401,45 @@ export default function ContextoDelProyecto({ proyecto, onCantidad }: ContextoDe
               <time dateTime={a.updated_at} title={fechaCompleta(a.updated_at)}>{fechaRelativa(a.updated_at)}</time>
             )}
             {!a.texto && (
-              <span className="inline-flex items-center gap-1 text-warning">
+              <span className="inline-flex items-center gap-1 text-warning font-medium">
                 <AlertTriangle size={11} aria-hidden /> Sin texto para la IA
               </span>
             )}
             {a.texto_truncado && <span className="text-warning">Solo se usa el inicio del texto</span>}
           </p>
+          {!a.texto && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
+              <span>
+                {a.formato === 'pdf'
+                  ? sinClaveApi
+                    ? 'Se requiere una clave de API para extraer texto. Registra una o sube el documento en .md / .txt.'
+                    : 'No se pudo extraer texto de este PDF (puede haberse subido sin clave de API, estar protegido o escaneado como imagen). Revisa el formato del PDF o reintenta la extracción.'
+                  : 'El archivo está vacío; edítalo para agregar contenido que la IA pueda leer.'}
+              </span>
+              {puedeEditar && a.formato === 'pdf' && (
+                sinClaveApi ? (
+                  <button
+                    type="button"
+                    onClick={() => setModalApisAbierto(true)}
+                    className="inline-flex items-center gap-1 font-medium text-brand-text hover:underline cursor-pointer shrink-0"
+                  >
+                    <KeyRound size={12} aria-hidden />
+                    Registrar clave de API
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void reextraerPdf(a)}
+                    disabled={reextrayendoId !== null || !!subiendo}
+                    className="inline-flex items-center gap-1 font-medium text-brand-text hover:underline disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    <RefreshCw size={12} className={reextrayendoId === a.id ? 'animate-spin' : ''} aria-hidden />
+                    {reextrayendoId === a.id ? 'Extrayendo...' : 'Extraer texto'}
+                  </button>
+                )
+              )}
+            </div>
+          )}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-1 sm:justify-end">
@@ -463,6 +558,27 @@ export default function ContextoDelProyecto({ proyecto, onCantidad }: ContextoDe
         <div className="bg-warning-subtle border border-warning-line rounded-ui p-3.5 flex items-center gap-2.5 text-xs text-warning">
           <Lock size={15} className="shrink-0" />
           <span>Solo los miembros del proyecto pueden agregar o cambiar el contexto.</span>
+        </div>
+      )}
+
+      {puedeEditar && sinClaveApi && (
+        <div className="bg-warning-subtle border border-warning-line rounded-ui p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-warning">
+          <div className="flex items-start gap-2.5">
+            <KeyRound size={15} className="shrink-0 mt-0.5" aria-hidden />
+            <span>
+              No tienes una clave de API registrada. Los archivos <strong>.md</strong> y <strong>.txt</strong> funcionan
+              sin API, pero los <strong>PDF</strong> necesitan una clave en <strong>Mis APIs de IA</strong> para extraer
+              su texto.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setModalApisAbierto(true)}
+            className={`${btnSecundarioCompacto} shrink-0 self-start sm:self-center`}
+          >
+            <KeyRound size={13} aria-hidden />
+            Mis APIs de IA
+          </button>
         </div>
       )}
 
@@ -671,6 +787,7 @@ export default function ContextoDelProyecto({ proyecto, onCantidad }: ContextoDe
           </form>
         )}
       </Modal>
+      <ModalMisApis open={modalApisAbierto} onClose={() => setModalApisAbierto(false)} />
     </div>
   );
 }

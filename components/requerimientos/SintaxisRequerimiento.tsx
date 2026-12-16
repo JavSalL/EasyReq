@@ -271,7 +271,7 @@ export function TextoConSintaxis({
           <mark
             key={idx}
             title={`${seg.etiqueta}: ${seg.texto}`}
-            className={`px-[3px] -mx-[3px] py-px rounded-[3px] box-decoration-clone font-normal transition-opacity ${
+            className={`px-0.75 -mx-0.75 py-px rounded-[3px] box-decoration-clone font-normal transition-opacity ${
               esEnfocado ? estilos.marcaEnfocada : estilos.marca
             } ${atenuado ? 'opacity-35' : ''}`}
           >
@@ -371,7 +371,7 @@ export function DesgloseSintaxis({ texto, elementos, patron, mapaTonos }: Desglo
               <span className={`size-2 rounded-full shrink-0 ${estilos.punto}`} aria-hidden />
               <span className={estilos.etiqueta}>{item.etiqueta}:</span>
             </dt>
-            <dd className="text-ink-muted leading-snug break-words">{item.texto}</dd>
+            <dd className="text-ink-muted leading-snug wrap-break-word">{item.texto}</dd>
           </React.Fragment>
         );
       })}
@@ -387,92 +387,6 @@ export function DesgloseSintaxis({ texto, elementos, patron, mapaTonos }: Desglo
     </dl>
   );
 }
-
-export interface VistaPreviaSintaxisProps {
-  texto: string;
-  elementos: ReadonlyArray<ElementoSintactico>;
-  patron?: string | null;
-}
-
-/**
- * Vista previa en vivo para el formulario de creación/edición individual de un requerimiento.
- * Acompaña al textarea sin estorbar la escritura y se actualiza conforme cambia el enunciado.
- */
-export function VistaPreviaSintaxis({ texto, elementos, patron }: VistaPreviaSintaxisProps) {
-  const foco = useFocoSintaxis();
-  const [verDesglose, setVerDesglose] = useState(false);
-
-  const { items, mapaTonos } = useMemo(
-    () => construirLeyendaSintaxis([elementos], patron),
-    [elementos, patron]
-  );
-
-  const cantidadActiva = useMemo(
-    () =>
-      segmentarTextoSintaxis(texto, elementos, mapaTonos).filter(s => s.tipo === 'elemento').length,
-    [texto, elementos, mapaTonos]
-  );
-
-  if (!texto.trim() || items.length === 0) return null;
-
-  return (
-    <div className="mt-2 rounded-ui border border-line bg-sunken/35 p-3 space-y-2 animate-in fade-in">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="inline-flex items-center gap-1 text-xs font-semibold text-ink-muted mr-1">
-          <Highlighter size={12} className="text-brand-text" aria-hidden />
-          Elementos del patrón:
-        </span>
-        {items.map(item => {
-          const estilos = ESTILOS_TONO[item.tono];
-          const fijado = foco.claveFijada === item.clave;
-          return (
-            <button
-              key={item.clave}
-              type="button"
-              aria-pressed={fijado}
-              title={descripcionChipLeyenda(item, fijado)}
-              onClick={() => foco.alternarFija(item.clave)}
-              onMouseEnter={() => foco.setClaveTemporal(item.clave)}
-              onMouseLeave={() => foco.setClaveTemporal(null)}
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-ui border text-xs font-medium transition-all cursor-pointer ${
-                fijado ? estilos.chipFijo : estilos.chip
-              }`}
-            >
-              <span className={`size-2 rounded-full shrink-0 ${estilos.punto}`} aria-hidden />
-              <span>{item.etiqueta}</span>
-            </button>
-          );
-        })}
-        <div className="ml-auto">
-          <BotonDesgloseSintaxis
-            abierto={verDesglose}
-            onAlternar={() => setVerDesglose(v => !v)}
-            cantidad={cantidadActiva || elementos.length}
-          />
-        </div>
-      </div>
-
-      <p className="text-sm text-ink leading-relaxed bg-surface border border-line rounded-ui px-3 py-2">
-        <TextoConSintaxis
-          texto={texto}
-          elementos={elementos}
-          mapaTonos={mapaTonos}
-          claveEnfocada={foco.claveActiva}
-        />
-      </p>
-
-      {verDesglose && (
-        <DesgloseSintaxis
-          texto={texto}
-          elementos={elementos}
-          patron={patron}
-          mapaTonos={mapaTonos}
-        />
-      )}
-    </div>
-  );
-}
-
 
 export interface EditorEnunciadoConSintaxisProps
   extends Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange'> {
@@ -526,7 +440,7 @@ export function EditorEnunciadoConSintaxis({
         <div
           ref={fondoRef}
           aria-hidden
-          className={`${className} absolute inset-0 overflow-hidden whitespace-pre-wrap break-words border-transparent bg-transparent pointer-events-none`}
+          className={`${className} absolute inset-0 overflow-hidden whitespace-pre-wrap wrap-break-word border-transparent bg-transparent pointer-events-none`}
           style={{ color: 'transparent' }}
         >
           {segmentos.length > 0
@@ -534,7 +448,7 @@ export function EditorEnunciadoConSintaxis({
                 seg.tipo === 'texto' ? (
                   <span key={i}>{seg.texto}</span>
                 ) : (
-                  <mark key={i} className={`${ESTILOS_TONO[seg.tono].marca} rounded-[2px]`} style={{ color: 'transparent' }}>
+                  <mark key={i} className={`${ESTILOS_TONO[seg.tono].marca} rounded-xs`} style={{ color: 'transparent' }}>
                     {seg.texto}
                   </mark>
                 )

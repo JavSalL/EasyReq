@@ -11,9 +11,10 @@ import {
   writeBatch,
   type WriteBatch
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import { codigoRequerimiento } from '../requerimientos';
 import {
+  asegurarAccesoComentariosProyecto,
   borrarComentariosDeRequerimiento,
   listarComentariosDeRequerimiento
 } from './comentarios-service';
@@ -26,7 +27,9 @@ import {
   idCatalogoPorNombre,
   ESTADO_PENDIENTE_APROBACION,
   ESTADO_APROBADO,
-  ESTADO_RECHAZADO
+  ESTADO_DEVUELTO,
+  ESTADO_RECHAZADO,
+  ESTADO_IMPLEMENTADO
 } from './catalogos-service';
 import { getAllUsers } from './usuarios-service';
 import { getPatrones } from './patrones-service';
@@ -174,6 +177,9 @@ export async function createRequerimiento(
   const created_at = new Date().toISOString();
   const reqRef = doc(collection(db, 'requerimiento'));
   const proyectoRef = data.id_proyecto ? doc(db, 'proyecto', data.id_proyecto) : null;
+  if (data.id_proyecto) {
+    await asegurarAccesoComentariosProyecto(data.id_proyecto, uid);
+  }
 
   let numero: number | null;
   try {
@@ -273,6 +279,7 @@ export async function crearRequerimientosEnLote(
   onProgreso?: (hechos: number, total: number) => void
 ): Promise<{ creados: Requerimiento[]; error?: unknown; logsFallidos: number }> {
   if (items.length === 0) return { creados: [], logsFallidos: 0 };
+  await asegurarAccesoComentariosProyecto(id_proyecto, uid);
   // El estado inicial se busca una sola vez para todo el lote.
   const comunes = await datosDeAlta({}, uid);
   const proyectoRef = doc(db, 'proyecto', id_proyecto);
@@ -366,6 +373,7 @@ export async function insertarRequerimientoDespuesDe(
   // camino de alta y si se dejara sin forzar, quien lo usara podría crearse un
   // requerimiento ya aprobado saltándose la fila de la tabla.
   const alta = await datosDeAlta(data, autor);
+  await asegurarAccesoComentariosProyecto(id_proyecto, autor);
   const proyectoRef = doc(db, 'proyecto', id_proyecto);
 
   // El contador se lee ANTES que la lista: una alta posterior moverá el contador y se detectará
@@ -458,6 +466,10 @@ export async function asignarNumerosRequerimientos(
   id_proyecto: string,
   pendientes: Array<{ id: string; created_at?: string }>
 ): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (uid) {
+    await asegurarAccesoComentariosProyecto(id_proyecto, uid);
+  }
   const ordenados = [...pendientes].sort(
     (a, b) => (a.created_at || '').localeCompare(b.created_at || '') || a.id.localeCompare(b.id)
   );
@@ -487,10 +499,6 @@ export async function asignarNumerosRequerimientos(
       transaction.update(proyectoRef, { [CONTADOR_REQUERIMIENTOS]: contador });
     });
   }
-}
-
-export async function updateRequerimiento(id: string, data: Partial<Requerimiento>): Promise<void> {
-  await updateDoc(doc(db, 'requerimiento', id), data);
 }
 
 /**
@@ -660,11 +668,12 @@ export async function reenviarRequerimientoAprobacion(id: string): Promise<void>
 }
 
 /**
- * Aprueba o rechaza un requerimiento pendiente (KAN-18).
+/**
+ * Aprueba, devuelve o rechaza un requerimiento pendiente (KAN-18).
  *
- * `aprobar` deja el líder como aprobador; `rechazar` lo deja en `null` y así se
- * escribe a propósito: quien rechaza no aprobó, y un rechazo con nombre de
- * aprobador se mostraría como "Aprobado por" en la tarjeta.
+ * `aprobar` deja al líder como aprobador; `devolver` (para corrección y reenvío
+ * del autor) y `rechazar` (rechazo definitivo) dejan `id_aprobador` en `null`:
+ * quien devuelve o rechaza no aprobó, y no debe mostrarse como "Aprobado por".
  *
  * No se comprueba aquí si quien llama es líder del equipo: eso lo decide
  * `esDecisionDelAprobador` en `firestore.rules`, que es donde manda. Esta función
@@ -672,10 +681,15 @@ export async function reenviarRequerimientoAprobacion(id: string): Promise<void>
  */
 export async function decidirAprobacionRequerimiento(
   id: string,
-  decision: 'aprobar' | 'rechazar',
+  decision: 'aprobar' | 'devolver' | 'rechazar',
   uid: string
 ): Promise<void> {
-  const nombreEstado = decision === 'aprobar' ? ESTADO_APROBADO : ESTADO_RECHAZADO;
+  const nombreEstado =
+    decision === 'aprobar'
+      ? ESTADO_APROBADO
+      : decision === 'devolver'
+        ? ESTADO_DEVUELTO
+        : ESTADO_RECHAZADO;
   const idEstado = await idCatalogoPorNombre('estados', 'nombre_estado', nombreEstado);
   if (!idEstado) {
     throw new Error(`Falta el estado "${nombreEstado}" en el catálogo de estados. Pídeselo a quien administre el proyecto.`);
@@ -686,6 +700,102 @@ export async function decidirAprobacionRequerimiento(
   });
 }
 
+// ==========================================
+// IMPLEMENTACIÓN DEL REQUERIMIENTO
+// ==========================================
+// Aprobado ➔ Implementado y vuelta. No es una decisión de aprobación: el
+// requerimiento ya pasó por el líder y aquí solo se deja constancia de que el
+// desarrollo terminó (o de que hay que retomarlo). Por eso la autorización es la
+// de `esEdicionEnFlujoNormal` en `firestore.rules` (miembro activo del proyecto o
+// del equipo) y no la de `esDecisionDelAprobador`.
+//
+// El estado y su entrada en el historial se escriben en la MISMA transacción. Si
+// se hicieran por separado, un fallo entre las dos dejaría un cambio de estado sin
+// rastro en `logs_requerimientos`, que es justo lo que el ticket pide evitar.
+
+/**
+ * Cambia el estado entre "Aprobado" e "Implementado" y registra la transición.
+ *
+ * `origen` y `destino` son los nombres exactos del catálogo. Se comprueba que el
+ * documento esté de verdad en `origen` antes de escribir: una tarjeta vieja o dos
+ * pestañas abiertas no pueden saltarse el flujo ni duplicar la entrada del
+ * historial. El mensaje de error lo explica para que no llegue como un
+ * `permission-denied` mudo.
+ */
+async function cambiarEstadoImplementacion(
+  id: string,
+  uid: string,
+  origen: string,
+  destino: string,
+  accion: string
+): Promise<void> {
+  const [idOrigen, idDestino] = await Promise.all([
+    idCatalogoPorNombre('estados', 'nombre_estado', origen),
+    idCatalogoPorNombre('estados', 'nombre_estado', destino)
+  ]);
+  if (!idOrigen || !idDestino) {
+    const faltante = !idOrigen ? origen : destino;
+    throw new Error(
+      `Falta el estado "${faltante}" en el catálogo de estados. ` +
+      'Pídeselo a quien administre el proyecto.'
+    );
+  }
+
+  const requerimientoRef = doc(db, 'requerimiento', id);
+  const logRef = doc(collection(db, 'logs_requerimientos'));
+  const fecha_hora = new Date().toISOString();
+
+  await runTransaction(db, async transaction => {
+    const requerimiento = await transaction.get(requerimientoRef);
+    if (!requerimiento.exists()) {
+      throw new Error('No se encontró el requerimiento que intentas actualizar.');
+    }
+    if (requerimiento.data().id_estado !== idOrigen) {
+      throw new Error(
+        `Solo se puede pasar de "${origen}" a "${destino}". ` +
+        'Recarga la página: el requerimiento cambió de estado mientras lo mirabas.'
+      );
+    }
+
+    transaction.update(requerimientoRef, { id_estado: idDestino });
+    transaction.set(logRef, {
+      id_requerimiento: id,
+      accion,
+      id_autor: uid,
+      fecha_hora,
+      detalles: { estado_anterior: origen, estado_nuevo: destino }
+    });
+  });
+}
+
+/**
+ * Marca como implementado un requerimiento aprobado: el desarrollo terminó.
+ * Deja la entrada en el historial con el autor, la fecha y los dos estados.
+ */
+export async function marcarRequerimientoImplementado(id: string, uid: string): Promise<void> {
+  await cambiarEstadoImplementacion(
+    id,
+    uid,
+    ESTADO_APROBADO,
+    ESTADO_IMPLEMENTADO,
+    'Implementación de requerimiento'
+  );
+}
+
+/**
+ * Reabre un requerimiento implementado y lo devuelve a "Aprobado" para retomarlo.
+ * El aprobador original no se toca: la aprobación sigue siendo válida.
+ */
+export async function reabrirRequerimientoAprobado(id: string, uid: string): Promise<void> {
+  await cambiarEstadoImplementacion(
+    id,
+    uid,
+    ESTADO_IMPLEMENTADO,
+    ESTADO_APROBADO,
+    'Reapertura de requerimiento'
+  );
+}
+
 export async function deleteRequerimiento(id: string, id_autor: string): Promise<number> {
   const requerimientoRef = doc(db, 'requerimiento', id);
   const requerimiento = await getDoc(requerimientoRef);
@@ -694,6 +804,10 @@ export async function deleteRequerimiento(id: string, id_autor: string): Promise
   const id_proyecto = requerimiento.data().id_proyecto;
   if (typeof id_proyecto !== 'string') {
     throw new Error('No se pudo determinar el proyecto del requerimiento que intentas eliminar.');
+  }
+  const uidAcceso = auth.currentUser?.uid;
+  if (uidAcceso) {
+    await asegurarAccesoComentariosProyecto(id_proyecto, uidAcceso);
   }
 
   // El hilo se lista ANTES de borrar el requerimiento. La regla de lectura de

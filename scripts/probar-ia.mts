@@ -39,7 +39,6 @@ const { buildSinglePrompt, entradaSinSentido, interpretarGeneracion } = prompts;
 const { CASOS_PRUEBA_IA, CASOS_GENERACION_IA } = await import('../lib/ai-casos-prueba.ts');
 const { similitud, UMBRAL_DUPLICADO, UMBRAL_POSIBLE_DUPLICADO } = await import('../lib/dedup-requerimientos.ts');
 const contextoIA = await import('../lib/contexto-ia.ts');
-const globalIA = await import('../workers/ai-proxy/src/global.ts');
 
 // El plan gratuito permite 15 peticiones por minuto: se espera entre casos para no toparse con el límite
 const PAUSA_MS = 5000;
@@ -58,15 +57,19 @@ async function probarOffline(): Promise<number> {
   };
 
   const planSinCalidad = JSON.stringify({ valido: true, alcance: 'sistema', areas: [{ nombre: 'Catálogo', enfoque: 'productos' }, { nombre: 'Pagos', enfoque: 'cobros' }] });
-  const sistema = prompts.interpretarPlanGeneracion(planSinCalidad, 'auto', 2, 20);
+  const sistema = prompts.interpretarPlanGeneracion(planSinCalidad, 'auto', 1, 20);
   const transversales = sistema.areas.filter((a) => a.transversal).length;
-  comprobar(transversales === prompts.AREAS_TRANSVERSALES.length, 'plan sistema: añade las áreas de calidad que faltan', `transversales: ${transversales}`);
+  comprobar(transversales === prompts.AREAS_TRANSVERSALES.length, 'plan sistema en estrictez baja: añade las áreas de calidad que faltan', `transversales: ${transversales}`);
+  // DF-0009: en estrictez media o alta no se agregan áreas de calidad que el plan no consideró.
+  comprobar(prompts.interpretarPlanGeneracion(planSinCalidad, 'auto', 3, 20).areas.length === 2, 'plan sistema en estrictez alta: no añade áreas de calidad no pedidas');
+  comprobar(prompts.interpretarPlanGeneracion(planSinCalidad, 'auto', 2, 20).areas.length === 2, 'plan sistema en estrictez media: no añade áreas de calidad no pedidas');
+  comprobar(!prompts.buildGenPlanPrompt('Un robot', 'auto', undefined, { estrictez: 3, ejemplos: [] }, 20).includes('incluye SIEMPRE'), 'plan en estrictez alta: no obliga a las áreas de calidad');
   const literal = prompts.interpretarPlanGeneracion(planSinCalidad, 'auto', 4, 20);
   comprobar(literal.areas.length === 2, 'plan sistema en estrictez máxima: no añade áreas no pedidas', `áreas: ${literal.areas.length}`);
   const muchas = JSON.stringify({ valido: true, alcance: 'modulo', areas: Array.from({ length: 6 }, (_, i) => ({ nombre: `Área ${i}`, enfoque: '' })) });
   comprobar(prompts.interpretarPlanGeneracion(muchas, 'auto', 3, 20).areas.length === 3, 'plan módulo: como mucho 3 áreas');
   const tope = JSON.stringify({ valido: true, alcance: 'sistema', areas: Array.from({ length: 30 }, (_, i) => ({ nombre: `Módulo ${i}`, enfoque: '' })) });
-  const recortado = prompts.interpretarPlanGeneracion(tope, 'sistema', 2, 20);
+  const recortado = prompts.interpretarPlanGeneracion(tope, 'sistema', 1, 20);
   comprobar(
     recortado.areas.length === 20 && recortado.areas.filter((a) => a.transversal).length === prompts.AREAS_TRANSVERSALES.length,
     'plan sistema: el recorte a 20 áreas conserva las de calidad'
@@ -104,8 +107,8 @@ async function probarOffline(): Promise<number> {
   comprobar(
     promptEarsEnglish.includes('Redacta "name" completamente en ese idioma') &&
       promptEarsEnglish.includes('No mezcles idiomas') &&
-      promptEarsEnglish.includes('メインメニューが表示されている間'),
-    'el prompt exige un requerimiento completamente en el idioma de entrada'
+      promptEarsEnglish.split('IDIOMA DEL REQUERIMIENTO:').length === 2,
+    'el prompt exige un requerimiento completamente en el idioma de entrada, con la regla una sola vez'
   );
 
   const sinTildes = prompts.corregirOrtografia('El padre debe ingresar su contrasena desde la aplicacion movil para autorizar la sesion de los ninos.');
@@ -119,6 +122,37 @@ async function probarOffline(): Promise<number> {
   comprobar(parecido >= UMBRAL_POSIBLE_DUPLICADO, 'dedup: una reformulación cercana se marca como posible duplicado', `similitud ${parecido.toFixed(2)}`);
   const distinto = similitud(base, 'El sistema debe generar un reporte mensual de ventas en PDF.');
   comprobar(distinto < UMBRAL_POSIBLE_DUPLICADO, 'dedup: un requerimiento distinto no se marca', `similitud ${distinto.toFixed(2)}`);
+
+  // DF-0008: restos de la plantilla
+  comprobar(prompts.tieneRestosDePlantilla('The system name shall return the UUID.'), 'plantilla: detecta "system name" sin llenar');
+  comprobar(prompts.tieneRestosDePlantilla('While (por definir), the sistema shall cumplir con la norma.'), 'plantilla: detecta condición "(por definir)" e idiomas mezclados');
+  comprobar(prompts.tieneRestosDePlantilla('While (to be defined), the system shall keep the cart.'), 'plantilla: detecta condición "(to be defined)" en inglés');
+  comprobar(prompts.tieneRestosDePlantilla('Cuando llegue la petición, el servicio deberá devolver <system response>.'), 'plantilla: detecta un marcador <...>');
+  comprobar(!prompts.tieneRestosDePlantilla('Cuando el sistema externo envíe la actividad, el servicio deberá devolver su UUID, NID y VID.'), 'plantilla: acepta un enunciado bien traducido');
+  comprobar(!prompts.tieneRestosDePlantilla('When the request arrives, the service shall return the UUID, NID and VID.'), 'plantilla: acepta un enunciado en inglés');
+
+  // DF-0006: variantes del modelo
+  const variantes = [
+    { nombre: 'Event-Driven', patron: 'When <trigger>, the <system name> shall <system response>.' },
+    { nombre: 'State-Driven', patron: 'While <state>, the <system name> shall <system response>.' },
+    { nombre: 'Unwanted Behavior', patron: 'If <undesired condition>, then the <system name> shall <system response>.' },
+  ];
+  const conVariantes = { estrictez: 3 as const, ejemplos: [], pattern: variantes[1].patron, variantes };
+  const promptVariantes = prompts.buildGenAreaPrompt({ userPrompt: 'x', alcance: 'modulo', area: { nombre: 'API', enfoque: '' }, otrasAreas: [], existentesArea: [], generados: [], pendiente: [], lote: 20 }, conVariantes);
+  comprobar(promptVariantes.includes('Unwanted Behavior') && promptVariantes.includes('prefiere "State-Driven"'), 'variantes: el lote ofrece todas y marca la preferida');
+  const esquema = JSON.stringify(prompts.esquemaLoteArea(conVariantes));
+  comprobar(esquema.includes('"variante"') && esquema.includes('undesired condition'), 'variantes: el esquema pide la variante y admite los elementos de todas');
+  const loteVariante = prompts.interpretarLoteArea(JSON.stringify({ requerimientos: [{ name: 'Si la petición no trae título, entonces el servicio deberá rechazarla con un error 400.', type_furps: 'Functionality', origen: 'explicito', prioridad: 'Must', justificacion: 'pedido', variante: 'Unwanted Behavior' }], completo: true, pendiente: [] }), conVariantes, 'error 400', 25);
+  comprobar(loteVariante.requerimientos[0]?.variante === 'Unwanted Behavior', 'variantes: conserva la variante usada');
+  comprobar(!prompts.buildGenAreaPrompt({ userPrompt: 'x', alcance: 'modulo', area: { nombre: 'API', enfoque: '' }, otrasAreas: [], existentesArea: [], generados: [], pendiente: [], lote: 20 }, { estrictez: 3, ejemplos: [], pattern: variantes[1].patron }).includes('VARIANTES DEL MODELO'), 'sin variantes: se usa solo el patrón elegido');
+
+  // DF-0010: términos fijados por el plan
+  const planTerminos = prompts.interpretarPlanGeneracion(JSON.stringify({ valido: true, alcance: 'modulo', areas: [{ nombre: 'Señas', enfoque: '' }], terminos: 'Sistema: el robot didáctico' }), 'auto', 3, 20);
+  comprobar(planTerminos.terminos === 'Sistema: el robot didáctico', 'plan: devuelve los términos');
+  comprobar(prompts.buildGenAreaPrompt({ userPrompt: 'x', alcance: 'modulo', area: { nombre: 'Señas', enfoque: '' }, otrasAreas: [], existentesArea: [], generados: [], pendiente: [], lote: 20 }, { estrictez: 3, ejemplos: [], terminos: 'Sistema: el robot didáctico' }).includes('el robot didáctico'), 'lote: lleva los términos del plan');
+
+  // DF-0005: en estrictez alta el contexto completa lo que falta
+  comprobar(prompts.buildSinglePrompt('mover los servos', { estrictez: 3, ejemplos: [], contexto: 'Robot didáctico' }).includes('revisa el CONTEXTO DEL PROYECTO'), 'uno solo: pide usar el contexto para completar el patrón');
 
   // KAN-43: resumen del contexto, fragmentos por área y topes globales
   const planConResumen = prompts.interpretarPlanGeneracion(JSON.stringify({ valido: true, alcance: 'modulo', areas: [{ nombre: 'Pagos', enfoque: 'cobros' }], resumen_contexto: '  Tienda en línea con pagos en 30 días.  ' }), 'auto', 3, 20);
@@ -142,10 +176,6 @@ ${relleno('envíos y paquetería', 30)}`;
   comprobar(contextoIA.fragmentosRelevantes('corto', { nombre: 'Pagos' }) === 'corto', 'contexto: uno corto se manda entero');
   const huella = contextoIA.huellaContexto(contextoLargo);
   comprobar(huella === contextoIA.huellaContexto(contextoLargo) && huella !== contextoIA.huellaContexto(contextoLargo + '.'), 'contexto: la huella es estable y cambia si cambia el contexto');
-  const topes = globalIA.topesDe({ GLOBAL_RPM: '10', GLOBAL_TPM: '', GLOBAL_RPD: '100' });
-  comprobar(globalIA.topeEfectivo(topes.rpm, 'individual', topes.reservaIndividual) === 10 && globalIA.topeEfectivo(topes.rpm, 'lote', topes.reservaIndividual) === 8, 'global: los lotes dejan el 20 % a las individuales');
-  comprobar(globalIA.topeEfectivo(topes.tpm, 'lote', topes.reservaIndividual) === Number.MAX_SAFE_INTEGER, 'global: tope vacío = sin tope');
-  comprobar(globalIA.segundosHastaSiguienteMinuto(new Date('2026-11-17T10:00:45Z')) === 16, 'global: Retry-After hasta el siguiente minuto');
   // KAN-47: el 429 de embeddings del nivel gratuito trae cuánto esperar
   const geminiMod = await import('../workers/ai-proxy/src/gemini.ts');
   comprobar(geminiMod.segundosDeEspera('{"error":{"details":[{"retryDelay": "23s"}]}}') === 24 && geminiMod.segundosDeEspera('sin datos') === null, 'embeddings: lee retryDelay del 429');

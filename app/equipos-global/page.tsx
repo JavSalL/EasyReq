@@ -14,7 +14,6 @@ import {
   Trash2,
   Crown,
   UserPlus,
-  Check,
   Lock,
   Send,
   History,
@@ -53,6 +52,13 @@ import PageHeader from '@/components/ui/PageHeader';
 import ListaEsqueleto from '@/components/ui/Esqueleto';
 import { BotonPista, Pista, usePista } from '@/components/ui/Pista';
 import ModalFormEquipo from '@/components/equipos/ModalFormEquipo';
+import {
+  AvatarIntegranteEquipo,
+  ChipsRolesIntegrante,
+  inicialesUsuario as iniciales,
+  nombreVisibleUsuario as nombreDe,
+  SelectorRolesEquipo,
+} from '@/components/equipos/ElementosIntegranteEquipo';
 import { HistorialMiembrosModal } from '@/components/equipos/HistorialMiembrosModal';
 import BuscadorPersonas from '@/components/proyectos/BuscadorPersonas';
 import {
@@ -81,9 +87,6 @@ interface EquipoGlobalDetallado extends Equipo {
   miembros: MiembroDetallado[];
   proyectosVinculados: ProyectoVinculadoInfo[];
 }
-
-const nombreDe = (u: PerfilUsuario) => u.nombre || u.correo;
-const iniciales = (u: PerfilUsuario) => nombreDe(u).slice(0, 2).toUpperCase();
 
 interface FormularioDatosEquipoProps {
   equipo: EquipoGlobalDetallado;
@@ -653,34 +656,13 @@ export default function EquiposGlobalPage() {
                 }
               />
 
-              <div>
-                <span className={etiqueta}>Roles en el equipo</span>
-                <div className="flex flex-wrap gap-2" role="group" aria-label="Roles en el equipo">
-                  {roles.map(r => {
-                    const seleccionado = memberForm.id_roles.includes(r.id);
-                    return (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => toggleRolMiembro(r.id)}
-                        aria-pressed={seleccionado}
-                        className={`inline-flex items-center gap-1 px-3 min-h-9 rounded-full text-sm font-medium border transition-colors cursor-pointer ${
-                          seleccionado
-                            ? 'bg-brand-solid border-brand-text text-on-solid'
-                            : 'bg-sunken border-line text-ink-muted hover:border-brand-text'
-                        }`}
-                      >
-                        {seleccionado ? (
-                          <Check size={13} />
-                        ) : esRolLider(r.nombre_rol) ? (
-                          <Crown size={13} />
-                        ) : null}
-                        {r.nombre_rol}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <SelectorRolesEquipo
+                roles={roles}
+                seleccionados={memberForm.id_roles}
+                onToggle={toggleRolMiembro}
+                etiquetaTexto="Roles en el equipo"
+                ariaLabel="Roles en el equipo"
+              />
 
               <div className="flex justify-end gap-2">
                 {memberForm.id_usuario && (
@@ -727,17 +709,7 @@ export default function EquiposGlobalPage() {
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="relative size-9 shrink-0 rounded-full bg-brand-subtle text-brand-text flex items-center justify-center text-xs font-bold">
-                      {iniciales(m.usuario)}
-                      {m.esLider && (
-                        <span
-                          className="absolute -top-1 -right-1 size-4 rounded-full bg-warning text-canvas flex items-center justify-center"
-                          title="Líder"
-                        >
-                          <Crown size={9} />
-                        </span>
-                      )}
-                    </div>
+                    <AvatarIntegranteEquipo usuario={m.usuario} esLider={m.esLider} />
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-ink truncate">
                         {m.usuario.nombre || 'Usuario'}
@@ -750,20 +722,7 @@ export default function EquiposGlobalPage() {
                   </div>
 
                   <div className="flex items-center gap-2 sm:justify-end">
-                    <div className="flex flex-wrap gap-1 sm:justify-end">
-                      {m.roles.length === 0 ? (
-                        <span className="text-xs text-ink-subtle italic">Sin rol</span>
-                      ) : (
-                        m.roles.map(r => (
-                          <span
-                            key={r.id}
-                            className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-brand-subtle text-brand-text border border-brand-line"
-                          >
-                            {r.nombre_rol}
-                          </span>
-                        ))
-                      )}
-                    </div>
+                    <ChipsRolesIntegrante roles={m.roles} />
                     {puedeGestionar && (
                       <div className="flex items-center shrink-0">
                         <button

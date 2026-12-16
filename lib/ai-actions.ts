@@ -1,6 +1,11 @@
 import { auth } from "./firebase";
 import { IndiceDuplicados, clasificarDuplicado } from "./dedup-requerimientos";
 import { fragmentosRelevantes, UMBRAL_CONTEXTO_RESUMIDO } from "./contexto-ia";
+import {
+  actualizarMetricasLocalesKey,
+  registrarFalloLocalKey,
+  type MetaUsoKey,
+} from "./services/ai-keys-service";
 import type { ElementoSintactico } from "./database.types";
 
 export type { ElementoSintactico };
@@ -26,6 +31,8 @@ export interface AIRequirement {
   ai_observations?: string;
   /** Segmentos sintácticos del patrón usado al redactar (presentes cuando se eligió un patrón). */
   elementos_sintaxis?: ElementoSintactico[];
+  /** Variante del modelo con la que se redactó (DF-0006), cuando se enviaron variantes. */
+  variante?: string;
   /** false cuando la entrada no da base para un requerimiento; entonces `motivo` explica qué falta. */
   valido?: boolean;
   motivo?: string;
@@ -35,15 +42,19 @@ export type AIErrorCode =
   | 'UNAUTHENTICATED'
   | 'EMAIL_NOT_VERIFIED'
   | 'RATE_LIMITED'
-  | 'DAILY_LIMIT'
   | 'INVALID_INPUT'
   | 'UNAVAILABLE'
   // Generación iterativa (KAN-40): la corrida caducó o no es del usuario / gastó sus llamadas.
   | 'JOB_INVALID'
   | 'JOB_LIMIT'
-  // Límite global de la plataforma (KAN-43): en cola por el minuto en curso / tope del día agotado.
-  | 'GLOBAL_BUSY'
-  | 'GLOBAL_DAILY_LIMIT';
+  // BYOK multi-proveedor: errores específicos de la API del usuario.
+  | 'NO_API_KEY'
+  | 'KEY_NOT_FOUND'
+  | 'KEY_INVALID'
+  | 'KEY_RATE_LIMITED'
+  | 'KEY_QUOTA_EXCEEDED'
+  | 'MODEL_NOT_FOUND'
+  | 'SERVER_MISCONFIGURED';
 
 /** Error del servicio de IA con un mensaje apto para mostrar al usuario. */
 export class AIError extends Error {
@@ -54,27 +65,12 @@ export class AIError extends Error {
   }
 }
 
-/** Recibe los segundos que falta esperar en la cola, o undefined cuando la espera termina. */
+/** Recibe los segundos que falta esperar en reintentos de límite por minuto, o undefined cuando termina. */
 export type AvisoEspera = (segundos: number | undefined) => void;
 
-/** Espera en cola a lo sumo esto por intento; más (p. ej. el tope del día) se trata como error. */
-const MAX_ESPERA_COLA_S = 120;
-const MAX_ESPERAS_COLA = 10;
-
-/**
- * Llama a un endpoint del Worker de IA. Si la plataforma está ocupada (429 GLOBAL_BUSY, KAN-43),
- * espera lo que diga Retry-After, avisa con `onEspera` ("En cola, continúa en N s") y reintenta solo.
- */
-async function callAI<T>(path: string, body: Record<string, unknown>, signal?: AbortSignal, onEspera?: AvisoEspera): Promise<T> {
-  for (let espera = 0; ; espera++) {
-    try {
-      return await llamarWorker<T>(path, body, signal);
-    } catch (err) {
-      const segundos = err instanceof AIError && err.code === 'GLOBAL_BUSY' ? err.retryAfter ?? 30 : 0;
-      if (!segundos || segundos > MAX_ESPERA_COLA_S || espera >= MAX_ESPERAS_COLA) throw err;
-      await esperarConCuenta(segundos, signal, onEspera);
-    }
-  }
+/** Llama a un endpoint del Worker de IA. */
+async function callAI<T>(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  return llamarWorker<T>(path, body, signal);
 }
 
 /** Espera `segundos` avisando cada segundo cuántos faltan (para la cuenta atrás de la interfaz). */
@@ -123,14 +119,23 @@ async function llamarWorker<T>(path: string, body: Record<string, unknown>, sign
   }
 
   const payload = await res.json().catch(() => null) as
-    | { data?: T; error?: { code?: string; message?: string } }
+    | { data?: T; meta?: MetaUsoKey; error?: { code?: string; message?: string } }
     | null;
+
+  const bodyApiKeyId = typeof body.apiKeyId === 'string' ? body.apiKeyId : undefined;
 
   if (!res.ok) {
     const code = (payload?.error?.code ?? 'UNAVAILABLE') as AIErrorCode;
     const message = payload?.error?.message ?? 'El servicio de IA no está disponible en este momento.';
+    if (code === 'KEY_QUOTA_EXCEEDED') registrarFalloLocalKey(bodyApiKeyId, 'quota_exceeded', message);
+    else if (code === 'KEY_INVALID') registrarFalloLocalKey(bodyApiKeyId, 'invalid', message);
+    else if (code === 'KEY_RATE_LIMITED') registrarFalloLocalKey(bodyApiKeyId, 'rate_limited', message);
     const retryAfter = Number.parseInt(res.headers.get('Retry-After') ?? '', 10);
     throw new AIError(code, message, Number.isFinite(retryAfter) ? retryAfter : undefined);
+  }
+
+  if (payload?.meta) {
+    actualizarMetricasLocalesKey(payload.meta);
   }
 
   return payload?.data as T;
@@ -142,7 +147,7 @@ export type Estrictez = 1 | 2 | 3 | 4;
 export const NIVELES_ESTRICTEZ: Record<Estrictez, { nombre: string; descripcion: string }> = {
   1: { nombre: 'Baja', descripcion: 'Completa con detalles habituales del dominio cuando el texto no los da.' },
   2: { nombre: 'Media', descripcion: 'Deduce lo implícito del texto y del contexto, sin inventar cifras.' },
-  3: { nombre: 'Alta', descripcion: 'Solo usa lo que escribiste; lo que falte queda marcado como pendiente.' },
+  3: { nombre: 'Alta', descripcion: 'Solo usa lo que escribiste y el contexto del proyecto; lo que falte queda «(por definir)».' },
   4: { nombre: 'Máxima', descripcion: 'Literal: si falta actor, acción u objeto, no lo redacta.' }
 };
 
@@ -150,8 +155,17 @@ export const ESTRICTEZ_POR_DEFECTO: Estrictez = 3;
 
 /** Opciones de redacción comunes a la generación individual y masiva. */
 export interface OpcionesGeneracion {
+  /** ID de la API registrada por el usuario con la que se ejecutará la llamada. */
+  apiKeyId?: string;
   /** Estructura del patrón elegido. */
   pattern?: string;
+  /**
+   * DF-0006: todas las variantes del modelo del patrón elegido (p. ej. las 7 de EARS). La IA usa en
+   * cada requerimiento la que le corresponde en lugar de forzarlos todos en la elegida.
+   */
+  variantes?: VariantePatronIA[];
+  /** Glosario de nombres del sistema y sus actores que fija el plan (DF-0010). */
+  terminos?: string;
   /** Nombre del tipo de requerimiento elegido (p. ej. "Confiabilidad"). */
   tipo?: string;
   estrictez?: Estrictez;
@@ -159,6 +173,11 @@ export interface OpcionesGeneracion {
   ejemplos?: string[];
   /** Contexto del proyecto (descripción y archivos), ya unido en texto. */
   contexto?: string;
+}
+
+export interface VariantePatronIA {
+  nombre: string;
+  patron: string;
 }
 
 export interface ResultadoMasivo {
@@ -169,7 +188,11 @@ export interface ResultadoMasivo {
 }
 
 const cuerpoOpciones = (o: OpcionesGeneracion) => ({
+  apiKeyId: o.apiKeyId || undefined,
   pattern: o.pattern || undefined,
+  // Con una sola variante no hay entre qué elegir: el Worker usa el patrón tal cual.
+  variantes: o.variantes && o.variantes.length > 1 ? o.variantes : undefined,
+  terminos: o.terminos?.trim() || undefined,
   tipo: o.tipo || undefined,
   estrictez: o.estrictez ?? ESTRICTEZ_POR_DEFECTO,
   ejemplos: (o.ejemplos ?? []).map(e => e.trim()).filter(Boolean),
@@ -180,8 +203,8 @@ const cuerpoOpciones = (o: OpcionesGeneracion) => ({
  * Genera varios requerimientos a partir de un pedido y del contexto del proyecto. La IA decide
  * cuántos según el alcance del pedido (una parte del sistema o el sistema completo).
  */
-export async function generateBulkRequirements(userPrompt: string, opciones: OpcionesGeneracion = {}, onEspera?: AvisoEspera): Promise<ResultadoMasivo> {
-  const result = await callAI<ResultadoMasivo>('/generate-bulk', { userPrompt, ...cuerpoOpciones(opciones) }, undefined, onEspera);
+export async function generateBulkRequirements(userPrompt: string, opciones: OpcionesGeneracion = {}): Promise<ResultadoMasivo> {
+  const result = await callAI<ResultadoMasivo>('/generate-bulk', { userPrompt, ...cuerpoOpciones(opciones) });
   return {
     valido: result?.valido !== false,
     motivo: result?.motivo,
@@ -193,23 +216,18 @@ export async function generateBulkRequirements(userPrompt: string, opciones: Opc
 /**
  * Genera un requerimiento a partir del texto del usuario.
  */
-export async function generateSingleRequirement(userPrompt: string, opciones: OpcionesGeneracion = {}, onEspera?: AvisoEspera): Promise<AIRequirement | null> {
-  const result = await callAI<AIRequirement | null>('/generate-single', { userPrompt, ...cuerpoOpciones(opciones) }, undefined, onEspera);
+export async function generateSingleRequirement(userPrompt: string, opciones: OpcionesGeneracion = {}): Promise<AIRequirement | null> {
+  const result = await callAI<AIRequirement | null>('/generate-single', { userPrompt, ...cuerpoOpciones(opciones) });
   return result ?? null;
 }
 
 /** Extrae el texto de un PDF (en base64) para usarlo como contexto del proyecto. */
-export async function extraerTextoPdf(base64: string, onEspera?: AvisoEspera): Promise<string> {
-  const result = await callAI<{ texto?: string }>('/extract-text', { mimeType: 'application/pdf', data: base64 }, undefined, onEspera);
+export async function extraerTextoPdf(base64: string, apiKeyId?: string): Promise<string> {
+  const result = await callAI<{ texto?: string }>(
+    '/extract-text',
+    { mimeType: 'application/pdf', data: base64, ...(apiKeyId ? { apiKeyId } : {}) }
+  );
   return result?.texto ?? '';
-}
-
-/**
- * Evalúa un requerimiento existente de forma inteligente.
- */
-export async function evaluateRequirement(requirementText: string, pattern?: string, onEspera?: AvisoEspera): Promise<Partial<AIRequirement>> {
-  const result = await callAI<Partial<AIRequirement>>('/evaluate', { requirementText, pattern }, undefined, onEspera);
-  return result ?? {};
 }
 
 // ==========================================
@@ -241,6 +259,8 @@ export interface PlanGeneracion {
   llamadas_restantes?: number;
   /** Resumen del contexto del proyecto para los lotes (KAN-43): el que escribió el plan o uno guardado. */
   resumen_contexto?: string;
+  /** Nombres del sistema y sus actores que usan todos los lotes (DF-0010). */
+  terminos?: string;
 }
 
 export interface RequerimientoIA extends AIRequirement {
@@ -439,11 +459,11 @@ async function llamarConReintentos<T>(
   let caidas = 0;
   for (let intento = 0; ; intento++) {
     try {
-      return await callAI<T>(path, body, signal, onEspera);
+      return await callAI<T>(path, body, signal);
     } catch (err) {
       if (!(err instanceof AIError) || intento >= MAX_REINTENTOS) throw err;
-      if (err.code === 'RATE_LIMITED') {
-        const segundos = err.retryAfter && err.retryAfter > 0 ? err.retryAfter : 60;
+      if (err.code === 'RATE_LIMITED' || err.code === 'KEY_RATE_LIMITED') {
+        const segundos = err.retryAfter && err.retryAfter > 0 ? err.retryAfter : 30;
         await esperarConCuenta(segundos, signal, onEspera);
         continue;
       }
@@ -465,8 +485,8 @@ async function enParalelo<T>(items: T[], limite: number, tarea: (item: T) => Pro
   await Promise.all(trabajadores);
 }
 
-/** Pide el mapa de áreas (abre el job de la corrida y consume 1 uso de la cuota diaria). */
-export async function planificarGeneracion(userPrompt: string, opciones: OpcionesIterativas = {}, onEspera?: AvisoEspera): Promise<PlanGeneracion> {
+/** Pide el mapa de áreas (abre el job de la corrida). */
+export async function planificarGeneracion(userPrompt: string, opciones: OpcionesIterativas = {}): Promise<PlanGeneracion> {
   const contexto = opciones.contexto?.trim() ?? '';
   const resumenGuardado = opciones.resumenContexto?.trim() || undefined;
   // KAN-43: con un contexto largo los lotes necesitan un resumen; el plan lo escribe si no hay uno guardado.
@@ -477,11 +497,13 @@ export async function planificarGeneracion(userPrompt: string, opciones: Opcione
     existentes: opciones.existentes?.length ? resumirExistentes(opciones.existentes) : undefined,
     ...(pedirResumen ? { pedir_resumen: true } : {}),
     ...cuerpoOpciones(opciones)
-  }, opciones.signal, onEspera);
+  }, opciones.signal);
   const resumenNuevo = typeof result?.resumen_contexto === 'string' && result.resumen_contexto.trim() ? result.resumen_contexto.trim() : undefined;
   const resumen = pedirResumen ? resumenNuevo : contexto.length > UMBRAL_CONTEXTO_RESUMIDO ? resumenGuardado : undefined;
+  const terminos = typeof result?.terminos === 'string' && result.terminos.trim() ? result.terminos.trim() : undefined;
   return {
     ...(resumen ? { resumen_contexto: resumen } : {}),
+    ...(terminos ? { terminos } : {}),
     valido: result?.valido !== false,
     motivo: result?.motivo,
     alcance: result?.alcance === 'modulo' ? 'modulo' : 'sistema',
@@ -530,7 +552,8 @@ async function correrIterativo(ctx: {
       .filter(r => esDelArea(r.modulo, area))
       .slice(0, MAX_EXISTENTES_AREA)
       .map(r => lineaExistente(r, MAX_LINEA - 20));
-  const base = cuerpoOpciones(opciones);
+  // DF-0010: los lotes y la cobertura usan los nombres que fijó el plan.
+  const base = cuerpoOpciones({ ...opciones, terminos: plan.terminos ?? opciones.terminos });
   // KAN-43: un lote no recibe el contexto completo si es largo: el resumen del plan y los fragmentos del área.
   const contextoCompleto = base.contexto ?? '';
   const contextoLote = (area: AreaGeneracion, pendiente: string[]) => {
@@ -655,7 +678,20 @@ async function correrIterativo(ctx: {
         if (err instanceof AIError && err.code === 'JOB_LIMIT') {
           control.limite = true;
           progreso.llamadasRestantes = 0;
-        } else if (err instanceof AIError && ['JOB_INVALID', 'DAILY_LIMIT', 'UNAUTHENTICATED', 'EMAIL_NOT_VERIFIED'].includes(err.code)) {
+        } else if (
+          err instanceof AIError &&
+          [
+            'JOB_INVALID',
+            'UNAUTHENTICATED',
+            'EMAIL_NOT_VERIFIED',
+            'NO_API_KEY',
+            'KEY_NOT_FOUND',
+            'KEY_INVALID',
+            'KEY_QUOTA_EXCEEDED',
+            'MODEL_NOT_FOUND',
+            'SERVER_MISCONFIGURED',
+          ].includes(err.code)
+        ) {
           // Ningún área podrá seguir: se corta la corrida y se conserva lo generado.
           control.error = err;
         }
@@ -734,6 +770,7 @@ async function correrIterativo(ctx: {
         const respuesta = await llamarConReintentos<{ duplicados?: Array<{ indice: number; etiqueta: string; similitud: number }> }>(
           '/generation/embed',
           {
+            apiKeyId: opciones.apiKeyId,
             job_id: jobId,
             nuevos: propuestas.map(x => x.name.slice(0, MAX_LINEA)),
             existentes: existentes.slice(0, MAX_EMBED_EXISTENTES).map(e => ({ etiqueta: e.codigo.slice(0, 40), texto: e.enunciado.slice(0, MAX_LINEA) }))
@@ -798,13 +835,10 @@ export async function runIterativeGeneration(
   const secuencia = { valor: 0 };
   let plan: PlanGeneracion | null = null;
   try {
-    // 1. Plan: pide el mapa de áreas (abre el job de la corrida y consume 1 uso de la cuota diaria).
+    // 1. Plan: pide el mapa de áreas (abre el job de la corrida).
     const avisar = () => callbacks.onProgreso?.({ ...progreso, areas: progreso.areas.map(a => ({ ...a })) });
     avisar();
-    plan = await planificarGeneracion(userPrompt, opciones, segundos => {
-      progreso.esperando = segundos;
-      avisar();
-    });
+    plan = await planificarGeneracion(userPrompt, opciones);
     if (!plan.valido || plan.areas.length === 0 || !plan.job_id) {
       return { estado: 'invalido', motivo: plan.motivo || 'El pedido no da base para generar requerimientos.', plan, propuestas };
     }

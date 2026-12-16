@@ -13,7 +13,7 @@ The application uses **Firebase** (Firebase Authentication and Cloud Firestore) 
 - **Framework:** Next.js 16 (App Router)
 - **Library:** React 19
 - **Backend:** Firebase (Firebase Auth, Cloud Firestore)
-- **AI Integration:** Google Gemini API (REST), called only from a Cloudflare Worker (`workers/ai-proxy`)
+- **AI Integration:** Multi-provider BYOK (Google Gemini, OpenAI, Anthropic Claude), called only from a Cloudflare Worker (`workers/ai-proxy`)
 - **Styling:** Tailwind CSS 4, PostCSS, Lucide React
 - **Language:** TypeScript
 - **UI Feedback:** `react-hot-toast`
@@ -32,19 +32,20 @@ The application uses **Firebase** (Firebase Authentication and Cloud Firestore) 
   - `NEXT_PUBLIC_FIREBASE_APP_ID`
   - `NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID`
   - `NEXT_PUBLIC_AI_API_URL` (URL of the AI Worker, e.g. `https://easyreq-ai.<subdomain>.workers.dev`)
-- The Gemini API key must NEVER be in `.env.local` or any `NEXT_PUBLIC_*` variable. It lives only as a Worker secret (`GEMINI_API_KEY`).
+- User AI API keys and encryption secrets must NEVER be in `.env.local` or any `NEXT_PUBLIC_*` variable. User keys are encrypted at rest in Cloudflare D1 using the Worker secret `API_KEYS_SECRET`.
 
 ### Commands
 - **Development:** `npm run dev` (Starts development server on http://localhost:3000)
 - **Build & Export:** `npm run build` (Generates optimized static export in `out/`)
 - **Deploy:** `firebase deploy` (Deploys Firestore rules and static hosting)
 - **AI Worker** (run inside `workers/ai-proxy`):
-  - `npm run dev` (local Worker on http://localhost:8787; secret in `.dev.vars`, run `npm run db:init:local` once)
+  - `npm run dev` (local Worker on http://localhost:8787; `API_KEYS_SECRET` in `.dev.vars`, run `npm run db:init:local` once)
   - `npm run deploy` (deploys to Cloudflare Workers)
-  - `npx wrangler secret put GEMINI_API_KEY` (sets/rotates the Gemini key)
+  - `npx wrangler secret put API_KEYS_SECRET` (sets/rotates the master encryption key for BYOK keys)
+  - `npx wrangler d1 execute easyreq-ai-quota --remote --file migrations/byok-user-api-keys.sql` (applies BYOK tables in D1)
 
 ## Architecture & Conventions
 - **Client-Side Data Fetching:** App Router client components interact with Firestore via services in `lib/firestore-service.ts`.
 - **Authentication:** Managed via `lib/firebase-auth-provider.tsx` with user profiles in Firestore `perfil_usuario`.
 - **Security Rules:** Defined in `firestore.rules`.
-- **AI calls:** `lib/ai-actions.ts` sends the user's Firebase ID token to the Cloudflare Worker (`workers/ai-proxy`). The Worker verifies the token (`jose` + Google JWKS), applies a per-user burst limit (Workers Rate Limiting, 10/min) and a daily quota (D1, `DAILY_LIMIT`), builds the prompts server-side and calls Gemini. Prompts live in `workers/ai-proxy/src/prompts.ts`, never in the client.
+- **AI calls:** `lib/services/ai-keys-service.ts` manages user BYOK keys (`/keys`) and `lib/ai-actions.ts` sends the user's Firebase ID token and selected `apiKeyId` to the Cloudflare Worker (`workers/ai-proxy`). The Worker verifies the token (`jose` + Google JWKS), decrypts the user's key from D1 (AES-256-GCM with `uid` as AAD), builds the prompts server-side (`workers/ai-proxy/src/prompts.ts`) and calls the selected provider (`workers/ai-proxy/src/providers/`). Prompts and unmasked keys never live in the client.
