@@ -31,6 +31,8 @@ export interface AIRequirement {
   ai_observations?: string;
   /** Segmentos sintácticos del patrón usado al redactar (presentes cuando se eligió un patrón). */
   elementos_sintaxis?: ElementoSintactico[];
+  /** Variante del modelo con la que se redactó (DF-0006), cuando se enviaron variantes. */
+  variante?: string;
   /** false cuando la entrada no da base para un requerimiento; entonces `motivo` explica qué falta. */
   valido?: boolean;
   motivo?: string;
@@ -145,7 +147,7 @@ export type Estrictez = 1 | 2 | 3 | 4;
 export const NIVELES_ESTRICTEZ: Record<Estrictez, { nombre: string; descripcion: string }> = {
   1: { nombre: 'Baja', descripcion: 'Completa con detalles habituales del dominio cuando el texto no los da.' },
   2: { nombre: 'Media', descripcion: 'Deduce lo implícito del texto y del contexto, sin inventar cifras.' },
-  3: { nombre: 'Alta', descripcion: 'Solo usa lo que escribiste; lo que falte queda «(por definir)».' },
+  3: { nombre: 'Alta', descripcion: 'Solo usa lo que escribiste y el contexto del proyecto; lo que falte queda «(por definir)».' },
   4: { nombre: 'Máxima', descripcion: 'Literal: si falta actor, acción u objeto, no lo redacta.' }
 };
 
@@ -157,6 +159,13 @@ export interface OpcionesGeneracion {
   apiKeyId?: string;
   /** Estructura del patrón elegido. */
   pattern?: string;
+  /**
+   * DF-0006: todas las variantes del modelo del patrón elegido (p. ej. las 7 de EARS). La IA usa en
+   * cada requerimiento la que le corresponde en lugar de forzarlos todos en la elegida.
+   */
+  variantes?: VariantePatronIA[];
+  /** Glosario de nombres del sistema y sus actores que fija el plan (DF-0010). */
+  terminos?: string;
   /** Nombre del tipo de requerimiento elegido (p. ej. "Confiabilidad"). */
   tipo?: string;
   estrictez?: Estrictez;
@@ -164,6 +173,11 @@ export interface OpcionesGeneracion {
   ejemplos?: string[];
   /** Contexto del proyecto (descripción y archivos), ya unido en texto. */
   contexto?: string;
+}
+
+export interface VariantePatronIA {
+  nombre: string;
+  patron: string;
 }
 
 export interface ResultadoMasivo {
@@ -176,6 +190,9 @@ export interface ResultadoMasivo {
 const cuerpoOpciones = (o: OpcionesGeneracion) => ({
   apiKeyId: o.apiKeyId || undefined,
   pattern: o.pattern || undefined,
+  // Con una sola variante no hay entre qué elegir: el Worker usa el patrón tal cual.
+  variantes: o.variantes && o.variantes.length > 1 ? o.variantes : undefined,
+  terminos: o.terminos?.trim() || undefined,
   tipo: o.tipo || undefined,
   estrictez: o.estrictez ?? ESTRICTEZ_POR_DEFECTO,
   ejemplos: (o.ejemplos ?? []).map(e => e.trim()).filter(Boolean),
@@ -242,6 +259,8 @@ export interface PlanGeneracion {
   llamadas_restantes?: number;
   /** Resumen del contexto del proyecto para los lotes (KAN-43): el que escribió el plan o uno guardado. */
   resumen_contexto?: string;
+  /** Nombres del sistema y sus actores que usan todos los lotes (DF-0010). */
+  terminos?: string;
 }
 
 export interface RequerimientoIA extends AIRequirement {
@@ -481,8 +500,10 @@ export async function planificarGeneracion(userPrompt: string, opciones: Opcione
   }, opciones.signal);
   const resumenNuevo = typeof result?.resumen_contexto === 'string' && result.resumen_contexto.trim() ? result.resumen_contexto.trim() : undefined;
   const resumen = pedirResumen ? resumenNuevo : contexto.length > UMBRAL_CONTEXTO_RESUMIDO ? resumenGuardado : undefined;
+  const terminos = typeof result?.terminos === 'string' && result.terminos.trim() ? result.terminos.trim() : undefined;
   return {
     ...(resumen ? { resumen_contexto: resumen } : {}),
+    ...(terminos ? { terminos } : {}),
     valido: result?.valido !== false,
     motivo: result?.motivo,
     alcance: result?.alcance === 'modulo' ? 'modulo' : 'sistema',
@@ -531,7 +552,8 @@ async function correrIterativo(ctx: {
       .filter(r => esDelArea(r.modulo, area))
       .slice(0, MAX_EXISTENTES_AREA)
       .map(r => lineaExistente(r, MAX_LINEA - 20));
-  const base = cuerpoOpciones(opciones);
+  // DF-0010: los lotes y la cobertura usan los nombres que fijó el plan.
+  const base = cuerpoOpciones({ ...opciones, terminos: plan.terminos ?? opciones.terminos });
   // KAN-43: un lote no recibe el contexto completo si es largo: el resumen del plan y los fragmentos del área.
   const contextoCompleto = base.contexto ?? '';
   const contextoLote = (area: AreaGeneracion, pendiente: string[]) => {

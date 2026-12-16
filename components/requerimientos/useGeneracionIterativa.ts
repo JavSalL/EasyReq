@@ -20,6 +20,7 @@ import {
   type PropuestaIA,
   type RequerimientoExistente,
   type ResultadoIterativo,
+  type VariantePatronIA
 } from '@/lib/ai-actions';
 import { clasificarDuplicado, IndiceDuplicados } from '@/lib/dedup-requerimientos';
 import { huellaContexto, UMBRAL_CONTEXTO_RESUMIDO } from '@/lib/contexto-ia';
@@ -45,6 +46,7 @@ const VIGENCIA_JOB_MS = 6 * 60 * 60 * 1000;
 // Datos que se guardan en sessionStorage para recuperar la corrida tras recargar la pestaña.
 export interface OpcionesGuardadas {
   pattern?: string;
+  variantes?: VariantePatronIA[];
   tipo?: string;
   estrictez?: Estrictez;
   ejemplos?: string[];
@@ -305,7 +307,7 @@ export function useGeneracionIterativa(proyectoId: string | null) {
     promptRef.current = userPrompt;
     creadoEnRef.current = Date.now();
     opcionesRef.current = {
-      pattern: opciones.pattern, tipo: opciones.tipo, estrictez: opciones.estrictez,
+      pattern: opciones.pattern, variantes: opciones.variantes, tipo: opciones.tipo, estrictez: opciones.estrictez,
       ejemplos: opciones.ejemplos, contexto: opciones.contexto, alcance: opciones.alcance ?? 'auto',
       apiKeyId: opciones.apiKeyId
     };
@@ -445,7 +447,7 @@ export function useGeneracionIterativa(proyectoId: string | null) {
     controladorRef.current = controlador;
     promptRef.current = userPrompt;
     opcionesRef.current = {
-      pattern: opciones.pattern, tipo: opciones.tipo, estrictez: opciones.estrictez,
+      pattern: opciones.pattern, variantes: opciones.variantes, tipo: opciones.tipo, estrictez: opciones.estrictez,
       ejemplos: opciones.ejemplos, contexto: opciones.contexto, alcance: opciones.alcance,
       apiKeyId: opciones.apiKeyId
     };
@@ -467,6 +469,7 @@ export function useGeneracionIterativa(proyectoId: string | null) {
         ai_evaluation: p.ai_evaluation,
         ai_observations: p.ai_observations,
         elementos_sintaxis: p.elementos_sintaxis,
+        variante: p.variante,
         origen: p.origen ?? 'explicito',
         prioridad: p.prioridad ?? 'Must',
         justificacion: p.justificacion ?? '',

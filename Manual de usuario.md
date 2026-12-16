@@ -291,7 +291,7 @@ La IA redacta el enunciado siguiendo el patrón elegido, sugiere el tipo y marca
 | --- | --- |
 | Baja | Completa detalles habituales del dominio. |
 | Media | Deduce lo evidente sin inventar cifras, plazos ni tecnologías. |
-| **Alta** (predeterminada) | Se ciñe a lo que escribiste; usa `(por definir)` donde falte un dato. |
+| **Alta** (predeterminada) | Se ciñe a lo que escribiste y al contexto del proyecto; usa `(por definir)` donde ninguno de los dos da el dato. |
 | Máxima | Conserva tus palabras de forma literal. |
 
 > Si el texto no describe algo que el sistema deba hacer (saludos, ruido o preguntas), la IA no genera nada y te explica qué falta.

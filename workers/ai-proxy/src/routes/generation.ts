@@ -38,6 +38,7 @@ import {
   buildGenPlanPrompt,
   buildPlanPrompt,
   buildSinglePrompt,
+  CORRECCION_PLANTILLA,
   CORRECCION_TITULOS,
   esquemaCobertura,
   esquemaListaRequerimientos,
@@ -51,7 +52,9 @@ import {
   interpretarPlan,
   interpretarPlanGeneracion,
   pareceTitulo,
+  patronEfectivo,
   quitarCopias,
+  tieneRestosDePlantilla,
   TEMPERATURA_ESTRICTEZ,
   type AIRequirement,
   type AlcanceGeneracion,
@@ -169,12 +172,21 @@ const handleGenerateSingle: Handler = (body) => {
   const userPrompt = meaningfulText(body.userPrompt, 'userPrompt');
   const opciones = opcionesRedaccion(body);
 
+  const pattern = patronEfectivo(opciones);
+
   return async (ia) => {
-    const text = await runModel(buildSinglePrompt(userPrompt, opciones), ia, {
+    const prompt = buildSinglePrompt(userPrompt, opciones);
+    const llamada = {
       temperature: TEMPERATURA_ESTRICTEZ[opciones.estrictez],
-      responseSchema: esquemaUnico(opciones.pattern),
-    });
-    return interpretarGeneracion(text, opciones.pattern);
+      responseSchema: esquemaUnico(opciones),
+    };
+    let resultado = interpretarGeneracion(await runModel(prompt, ia, llamada), pattern);
+    // DF-0008: si quedaron marcadores o idiomas mezclados, se pide una vez más con la corrección.
+    if (resultado?.name && tieneRestosDePlantilla(resultado.name)) {
+      const otra = interpretarGeneracion(await runModel(prompt + CORRECCION_PLANTILLA, ia, llamada), pattern);
+      if (otra?.name && !tieneRestosDePlantilla(otra.name)) resultado = otra;
+    }
+    return resultado;
   };
 };
 
@@ -186,6 +198,8 @@ const handleGenerateBulk: Handler = (body) => {
   const opciones = opcionesRedaccion(body);
   const temperature = TEMPERATURA_ESTRICTEZ[opciones.estrictez];
 
+  const pattern = patronEfectivo(opciones);
+
   return async (ia) => {
     const plan = interpretarPlan(
       await runModel(buildPlanPrompt(userPrompt, opciones, MAX_AREAS, MAX_POR_AREA), ia, { temperature }),
@@ -193,6 +207,8 @@ const handleGenerateBulk: Handler = (body) => {
       MAX_POR_AREA
     );
     if (!plan.valido) return { valido: false, motivo: plan.motivo, areas: [], requerimientos: [] };
+    // DF-0010: todos los lotes nombran igual al sistema y a sus actores.
+    const opcionesLotes = plan.terminos ? { ...opciones, terminos: plan.terminos } : opciones;
 
     const vistos = new Set<string>();
     const requerimientos: Array<AIRequirement & { area?: string }> = [];
@@ -209,11 +225,14 @@ const handleGenerateBulk: Handler = (body) => {
       plan.areas.map(async (area) => {
         try {
           const otras = plan.areas.filter((a) => a !== area).map((a) => a.nombre);
-          const text = await runModel(buildAreaPrompt(userPrompt, area, otras, opciones), ia, {
-            temperature,
-            responseSchema: esquemaListaRequerimientos(opciones.pattern),
-          });
-          return interpretarGeneracionMasiva(text, opciones.pattern);
+          const prompt = buildAreaPrompt(userPrompt, area, otras, opcionesLotes);
+          const llamada = { temperature, responseSchema: esquemaListaRequerimientos(opcionesLotes) };
+          let lista = interpretarGeneracionMasiva(await runModel(prompt, ia, llamada), pattern);
+          if (lista.some((r) => tieneRestosDePlantilla(r.name))) {
+            const otra = interpretarGeneracionMasiva(await runModel(prompt + CORRECCION_PLANTILLA, ia, llamada), pattern);
+            if (otra.length > 0) lista = otra;
+          }
+          return lista.filter((r) => !tieneRestosDePlantilla(r.name));
         } catch (err) {
           if (err instanceof HttpError && ['KEY_INVALID', 'KEY_QUOTA_EXCEEDED'].includes(err.code)) {
             throw err;
@@ -237,12 +256,14 @@ const handleGenerateBulk: Handler = (body) => {
       try {
         const faltantes = Math.min(MAX_COBERTURA, MAX_TOTAL - requerimientos.length);
         const text = await runModel(
-          buildCoberturaPrompt(userPrompt, requerimientos.map((r) => r.name), opciones, faltantes),
+          buildCoberturaPrompt(userPrompt, requerimientos.map((r) => r.name), opcionesLotes, faltantes),
           ia,
-          { temperature, responseSchema: esquemaListaRequerimientos(opciones.pattern) }
+          { temperature, responseSchema: esquemaListaRequerimientos(opcionesLotes) }
         );
         agregar(
-          interpretarGeneracionMasiva(text, opciones.pattern).slice(0, faltantes),
+          interpretarGeneracionMasiva(text, pattern)
+            .filter((r) => !tieneRestosDePlantilla(r.name))
+            .slice(0, faltantes),
           'Cobertura adicional'
         );
       } catch (err) {
@@ -252,7 +273,7 @@ const handleGenerateBulk: Handler = (body) => {
       }
     }
 
-    return { valido: true, motivo: '', areas: plan.areas, requerimientos };
+    return { valido: true, motivo: '', areas: plan.areas, requerimientos, ...(plan.terminos ? { terminos: plan.terminos } : {}) };
   };
 };
 
@@ -274,16 +295,21 @@ async function pedirSinTitulos<T extends { requerimientos: RequerimientoIterativ
 ): Promise<T> {
   let resultado = interpretar(await runModel(prompt, ia, options));
   const titulos = resultado.requerimientos.filter((r) => pareceTitulo(r.name, pattern)).length;
-  if (
+  // DF-0008: un solo enunciado con restos de la plantilla ya amerita pedir la corrección.
+  const conRestos = resultado.requerimientos.filter((r) => tieneRestosDePlantilla(r.name)).length;
+  const muchosTitulos =
     resultado.requerimientos.length > 0 &&
-    titulos / resultado.requerimientos.length >= PROPORCION_TITULOS_REINTENTO
-  ) {
-    const otra = interpretar(await runModel(prompt + CORRECCION_TITULOS, ia, options));
+    titulos / resultado.requerimientos.length >= PROPORCION_TITULOS_REINTENTO;
+  if (muchosTitulos || conRestos > 0) {
+    const correccion = `${muchosTitulos ? CORRECCION_TITULOS : ''}${conRestos > 0 ? CORRECCION_PLANTILLA : ''}`;
+    const otra = interpretar(await runModel(prompt + correccion, ia, options));
     if (otra.requerimientos.length > 0) resultado = otra;
   }
   return {
     ...resultado,
-    requerimientos: resultado.requerimientos.filter((r) => !pareceTitulo(r.name, pattern)),
+    requerimientos: resultado.requerimientos.filter(
+      (r) => !pareceTitulo(r.name, pattern) && !tieneRestosDePlantilla(r.name)
+    ),
   };
 }
 
@@ -340,7 +366,7 @@ const handleGenerationArea: Handler = (body) => {
       ia,
       {
         temperature: temperaturaIterativa(opciones.estrictez),
-        responseSchema: esquemaLoteArea(opciones.pattern),
+        responseSchema: esquemaLoteArea(opciones),
         maxOutputTokens: TOKENS_LOTE,
       },
       (text) =>
@@ -350,7 +376,7 @@ const handleGenerationArea: Handler = (body) => {
           fuenteDe(userPrompt, entrada.resumenContexto, opciones.contexto, area.enfoque),
           lote
         ),
-      opciones.pattern
+      patronEfectivo(opciones)
     );
     const conocidos = [
       ...entrada.existentesArea,
@@ -385,7 +411,7 @@ const handleGenerationCobertura: Handler = (body) => {
       ia,
       {
         temperature: temperaturaIterativa(opciones.estrictez),
-        responseSchema: esquemaCobertura(opciones.pattern),
+        responseSchema: esquemaCobertura(opciones),
         maxOutputTokens: TOKENS_LOTE,
       },
       (text) => ({
@@ -397,7 +423,7 @@ const handleGenerationCobertura: Handler = (body) => {
           maximo
         ),
       }),
-      opciones.pattern
+      patronEfectivo(opciones)
     );
     return {
       requerimientos: quitarCopias(faltantes, [

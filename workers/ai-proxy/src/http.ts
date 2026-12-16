@@ -4,6 +4,7 @@ import {
   type AlcanceGeneracion,
   type Estrictez,
   type OpcionesRedaccion,
+  type VariantePatron,
 } from './prompts';
 
 export interface RateLimiter {
@@ -26,6 +27,10 @@ export interface Env {
 export const MAX_TEXT = 2000;
 export const MAX_PATTERN = 1000;
 export const MAX_TIPO = 100;
+/** Variantes de un mismo modelo que la IA puede usar (EARS trae 7). */
+export const MAX_VARIANTES = 15;
+/** Glosario de nombres del sistema y sus actores que el plan fija para todos los lotes. */
+export const MAX_TERMINOS = 1500;
 export const MAX_EJEMPLOS = 3;
 export const MAX_EJEMPLO = 1500;
 export const MAX_CONTEXTO = 300_000;
@@ -172,8 +177,32 @@ export function alcanceDe(value: unknown, admiteAuto: boolean): AlcanceGeneracio
   throw new HttpError(400, 'INVALID_INPUT', 'El alcance debe ser "sistema" o "modulo".');
 }
 
+/** Otras variantes del mismo modelo (p. ej. las de EARS), para no forzar todo en una sola. */
+function variantesDe(value: unknown): VariantePatron[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > MAX_VARIANTES) {
+    throw new HttpError(400, 'INVALID_INPUT', `Puedes dar hasta ${MAX_VARIANTES} variantes del patrón.`);
+  }
+  const vistas = new Set<string>();
+  const variantes: VariantePatron[] = [];
+  for (const v of value) {
+    if (!v || typeof v !== 'object') continue;
+    const reg = v as Record<string, unknown>;
+    const nombre = optionalText(reg.nombre, 'variantes.nombre', 80);
+    const patron = optionalPattern(reg.patron);
+    if (!nombre || !patron || vistas.has(nombre)) continue;
+    vistas.add(nombre);
+    variantes.push({ nombre, patron });
+  }
+  return variantes;
+}
+
 export function opcionesRedaccion(body: Record<string, unknown>): OpcionesRedaccion {
+  const variantes = variantesDe(body.variantes);
+  const terminos = optionalText(body.terminos, 'terminos', MAX_TERMINOS);
   return {
+    ...(variantes.length > 1 ? { variantes } : {}),
+    ...(terminos ? { terminos } : {}),
     pattern: optionalPattern(body.pattern),
     tipo: optionalText(body.tipo, 'tipo', MAX_TIPO),
     estrictez: estrictezDe(body.estrictez),
