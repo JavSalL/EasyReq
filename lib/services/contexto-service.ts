@@ -176,6 +176,14 @@ export async function actualizarTextoContexto(archivo: ArchivoContexto, contenid
   });
 }
 
+/** Actualiza únicamente el texto extraído para la IA (p. ej. al reintentar la extracción de un PDF). */
+export async function actualizarTextoExtraidoContexto(id: string, texto: string): Promise<void> {
+  await updateDoc(doc(db, COL_ARCHIVOS, id), {
+    ...recortarTexto(texto),
+    updated_at: new Date().toISOString()
+  });
+}
+
 /** Bytes originales de un archivo (para descargarlo o editarlo). */
 export async function leerBytesContexto(archivo: ArchivoContexto): Promise<Uint8Array> {
   const partes = await Promise.all(

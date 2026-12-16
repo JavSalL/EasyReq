@@ -32,6 +32,7 @@ import {
   deleteRequerimiento,
   esMiembroPorEquipoVinculado,
   ESTADO_APROBADO,
+  ESTADO_DEVUELTO,
   ESTADO_PENDIENTE_APROBACION,
   ESTADO_RECHAZADO,
   getAllUsers,
@@ -80,11 +81,13 @@ import { useEstadoSesion } from '@/lib/use-estado-sesion';
 import { codigoDe, numeroDesdeBusqueda } from '@/lib/requerimientos';
 import { esCreadorDelProyecto, esMiembroDelProyecto } from '@/lib/equipos-proyecto';
 import {
+  estaDevuelto,
   estaPendienteDeAprobacion,
   estaRechazado,
   puedeAprobarRequerimientos,
   puedeComentarRequerimiento,
   puedeEditarRequerimiento,
+  puedeEliminarRequerimiento,
   puedeMarcarImplementado,
   puedeReabrirRequerimiento,
   puedeReenviarRequerimiento,
@@ -427,21 +430,31 @@ export default function RequerimientosPage() {
   const nombreEstadoDe = (req: Requerimiento) => req.estado?.nombre_estado ?? null;
   const lideraSuEquipo = (req: Requerimiento) =>
     !!req.id_equipo && equiposLiderados.includes(req.id_equipo);
+  const puedeGestionarAprobado = (req: Requerimiento) =>
+    esCreadorProyecto || lideraSuEquipo(req);
   const puedeDecidir = (req: Requerimiento) =>
     puedeAprobarRequerimientos(lideraSuEquipo(req), nombreEstadoDe(req));
   const puedeEditarEste = (req: Requerimiento) =>
     puedeEditarRequerimiento(req.id_autor != null && req.id_autor === uid);
   const puedeReenviarEste = (req: Requerimiento) =>
     puedeReenviarRequerimiento(req.id_autor != null && req.id_autor === uid, nombreEstadoDe(req));
-  const enCicloAprobacion = (req: Requerimiento) => {
+  const enCicloEditable = (req: Requerimiento) => {
     const nombre = nombreEstadoDe(req);
-    return estaPendienteDeAprobacion(nombre) || estaRechazado(nombre);
+    return estaPendienteDeAprobacion(nombre) || estaDevuelto(nombre);
   };
   const puedeAbrirEditor = (req: Requerimiento) => {
     if (!esMiembroProyecto) return false;
-    if (!req.id_equipo) return true;
-    return puedeEditarEste(req) || !enCicloAprobacion(req);
+    if (estaRechazado(nombreEstadoDe(req))) return false;
+    if (enCicloEditable(req)) return puedeEditarEste(req);
+    return puedeGestionarAprobado(req);
   };
+  const puedeEliminarEste = (req: Requerimiento) =>
+    esMiembroProyecto &&
+    puedeEliminarRequerimiento(
+      puedeGestionarAprobado(req),
+      req.id_autor != null && req.id_autor === uid,
+      nombreEstadoDe(req)
+    );
 
   /** Requerimientos del proyecto en la forma compacta que la IA usa para no repetirlos. */
   const existentesParaIA = useCallback(
@@ -654,10 +667,15 @@ export default function RequerimientosPage() {
       return;
     }
     if (!puedeAbrirEditor(req)) {
+      const estadoNombre = nombreEstadoDe(req);
       toast.error(
-        estaPendienteDeAprobacion(nombreEstadoDe(req))
-          ? 'Este requerimiento está esperando aprobación. Solo quien puede aprobarlo puede decidir su futuro; para corregir el texto hay que esperar la respuesta.'
-          : 'Solo su autor puede corregir este requerimiento mientras está en revisión.'
+        estaRechazado(estadoNombre)
+          ? 'Este requerimiento fue rechazado definitivamente y no se puede editar.'
+          : estaPendienteDeAprobacion(estadoNombre)
+            ? 'Este requerimiento está esperando aprobación. Solo su autor puede corregirlo mientras espera decisión.'
+            : estaDevuelto(estadoNombre)
+              ? 'Solo su autor puede corregir este requerimiento mientras está devuelto.'
+              : 'Solo el líder del equipo o el creador del proyecto puede editar este requerimiento.'
       );
       return;
     }
@@ -687,20 +705,50 @@ export default function RequerimientosPage() {
   // ==========================================
   // ACCIONES SOBRE REQUERIMIENTOS (KAN-18)
   // ==========================================
-  const handleDecision = async (req: Requerimiento, decision: 'aprobar' | 'rechazar') => {
+  const handleDecision = async (req: Requerimiento, decision: 'aprobar' | 'devolver' | 'rechazar') => {
     if (!puedeDecidir(req)) {
-      toast.error('Solo el líder del equipo de este requerimiento puede aprobarlo o devolverlo.');
+      toast.error('Solo el líder del equipo de este requerimiento puede aprobarlo, devolverlo o rechazarlo.');
       return;
     }
     const anterior = nombreEstadoDe(req);
+    const configDecision = {
+      aprobar: {
+        titulo: '¿Aprobar requerimiento?',
+        mensaje:
+          'El requerimiento queda aprobado y pasa al flujo de implementación.',
+        textoConfirmar: 'Aprobar',
+        peligro: false,
+        accionLog: 'Aprobación del líder',
+        estadoNuevo: ESTADO_APROBADO,
+        toastOk: `${codigoDe(req) ?? 'Requerimiento'} aprobado.`,
+      },
+      devolver: {
+        titulo: '¿Devolver requerimiento?',
+        mensaje:
+          'Pasa a "Devuelto" para que su autor lo corrija y vuelva a enviarlo a aprobación.',
+        textoConfirmar: 'Devolver',
+        peligro: false,
+        accionLog: 'Devolución del líder',
+        estadoNuevo: ESTADO_DEVUELTO,
+        toastOk: `${codigoDe(req) ?? 'Requerimiento'} devuelto. Su autor puede corregirlo y reenviarlo.`,
+      },
+      rechazar: {
+        titulo: '¿Rechazar requerimiento definitivamente?',
+        mensaje:
+          'Pasa a "Rechazado" de forma definitiva y no podrá editarse ni reenviarse a aprobación.',
+        textoConfirmar: 'Rechazar',
+        peligro: true,
+        accionLog: 'Rechazo del líder',
+        estadoNuevo: ESTADO_RECHAZADO,
+        toastOk: `${codigoDe(req) ?? 'Requerimiento'} rechazado definitivamente.`,
+      },
+    }[decision];
+
     const ok = await confirmar({
-      titulo: decision === 'aprobar' ? '¿Aprobar requerimiento?' : '¿Devolver requerimiento?',
-      mensaje:
-        decision === 'aprobar'
-          ? 'El requerimiento entra al flujo normal y a partir de aquí lo edita cualquier miembro del proyecto.'
-          : 'Vuelve al autor para que lo corrija y lo reenvíe. El motivo queda en el historial del requerimiento.',
-      textoConfirmar: decision === 'aprobar' ? 'Aprobar' : 'Devolver',
-      peligro: decision === 'rechazar',
+      titulo: configDecision.titulo,
+      mensaje: configDecision.mensaje,
+      textoConfirmar: configDecision.textoConfirmar,
+      peligro: configDecision.peligro,
     });
     if (!ok) return;
 
@@ -708,18 +756,14 @@ export default function RequerimientosPage() {
       await decidirAprobacionRequerimiento(req.id, decision, uid!);
       await addLogRequerimiento({
         id_requerimiento: req.id,
-        accion: decision === 'aprobar' ? 'Aprobación del líder' : 'Rechazo del líder',
+        accion: configDecision.accionLog,
         id_autor: uid,
         detalles: {
           estado_anterior: anterior,
-          estado_nuevo: decision === 'aprobar' ? ESTADO_APROBADO : ESTADO_RECHAZADO,
+          estado_nuevo: configDecision.estadoNuevo,
         },
       });
-      toast.success(
-        decision === 'aprobar'
-          ? `${codigoDe(req) ?? 'Requerimiento'} aprobado. Ya continúa con el flujo normal.`
-          : `${codigoDe(req) ?? 'Requerimiento'} devuelto. Su autor puede corregirlo y reenviarlo.`
-      );
+      toast.success(configDecision.toastOk);
       fetchRequerimientos();
     } catch (e) {
       toast.error(mensajeError(e, 'No se pudo registrar la decisión'));
@@ -750,8 +794,8 @@ export default function RequerimientosPage() {
   };
 
   const handleMarcarImplementado = async (req: Requerimiento) => {
-    if (!puedeMarcarImplementado(esMiembroProyecto, nombreEstadoDe(req))) {
-      toast.error('Solo los miembros del proyecto pueden marcar como implementado.');
+    if (!puedeMarcarImplementado(puedeGestionarAprobado(req), nombreEstadoDe(req))) {
+      toast.error('Solo el líder del equipo o el creador del proyecto puede marcar como implementado.');
       return;
     }
     const ok = await confirmar({
@@ -772,8 +816,8 @@ export default function RequerimientosPage() {
   };
 
   const handleReabrirRequerimiento = async (req: Requerimiento) => {
-    if (!puedeReabrirRequerimiento(esMiembroProyecto, nombreEstadoDe(req))) {
-      toast.error('Solo los miembros del proyecto pueden reabrir un requerimiento.');
+    if (!puedeReabrirRequerimiento(puedeGestionarAprobado(req), nombreEstadoDe(req))) {
+      toast.error('Solo el líder del equipo o el creador del proyecto puede reabrir un requerimiento.');
       return;
     }
     const ok = await confirmar({
@@ -794,8 +838,8 @@ export default function RequerimientosPage() {
   };
 
   const handleDeleteReq = (req: Requerimiento) => {
-    if (!esMiembroProyecto || !uid) {
-      toast.error('Solo los miembros del proyecto pueden eliminar requerimientos');
+    if (!puedeEliminarEste(req) || !uid) {
+      toast.error('No tienes permiso para eliminar este requerimiento');
       return;
     }
     accionConDeshacer({
@@ -933,9 +977,8 @@ export default function RequerimientosPage() {
   const conteoEstado = (id: string) => requerimientosBase.filter((r) => esDelEstado(r, id)).length;
   const filteredRequerimientos = requerimientosBase.filter((r) => esDelEstado(r, filterEstado));
 
-  // El orden deseado de izquierda a derecha. "rechaz" atrapa "Rechazado" y "Rechazada"
-  // tal como en `firestore.rules` (`esEstadoRechazado`).
-  const ORDEN_PESTANAS = ['pendiente', 'rechaz', 'aprobado'];
+  // El orden deseado de izquierda a derecha.
+  const ORDEN_PESTANAS = ['pendiente', 'devuelt', 'rechaz', 'aprobado', 'implementado'];
   const getPesoPestana = (nombre: string) => {
     const min = nombre.toLowerCase();
     const index = ORDEN_PESTANAS.findIndex((k) => min.includes(k));
@@ -1037,6 +1080,9 @@ export default function RequerimientosPage() {
       a: () => {
         if (reqActivo && puedeDecidir(reqActivo)) void handleDecision(reqActivo, 'aprobar');
       },
+      d: () => {
+        if (reqActivo && puedeDecidir(reqActivo)) void handleDecision(reqActivo, 'devolver');
+      },
       r: () => {
         if (reqActivo && puedeDecidir(reqActivo)) void handleDecision(reqActivo, 'rechazar');
       },
@@ -1081,8 +1127,9 @@ export default function RequerimientosPage() {
       puedeReenviar={puedeReenviarEste(req)}
       puedeComentar={puedeComentar}
       puedeAbrirEditor={esMiembroProyecto && puedeAbrirEditor(req)}
-      puedeMarcarImplementado={puedeMarcarImplementado(esMiembroProyecto, nombreEstadoDe(req))}
-      puedeReabrir={puedeReabrirRequerimiento(esMiembroProyecto, nombreEstadoDe(req))}
+      puedeEliminar={puedeEliminarEste(req)}
+      puedeMarcarImplementado={puedeMarcarImplementado(puedeGestionarAprobado(req), nombreEstadoDe(req))}
+      puedeReabrir={puedeReabrirRequerimiento(puedeGestionarAprobado(req), nombreEstadoDe(req))}
       nombreEquipo={nombreEquipoDe(req.id_equipo)}
       mostrarSintaxisLista={mostrarSintaxisLista}
       desgloseAbierto={desglosesListaAbiertos.has(req.id)}

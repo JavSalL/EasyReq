@@ -21,11 +21,13 @@ import {
 // de `match /estados`. Están juntos y comentados para que el trío no se rompa en
 // silencio.
 
-/** Estado en el que nace un requerimiento y al que vuelve tras un rechazo. */
+/** Estado en el que nace un requerimiento y al que vuelve cuando su autor lo reenvía. */
 export const ESTADO_PENDIENTE_APROBACION = 'Pendiente de aprobación';
 /** Estado al que pasa cuando el líder del equipo lo aprueba. */
 export const ESTADO_APROBADO = 'Aprobado';
-/** Estado al que pasa cuando el líder lo rechaza. */
+/** Estado al que pasa cuando el líder lo devuelve al autor para corrección y reenvío. */
+export const ESTADO_DEVUELTO = 'Devuelto';
+/** Estado al que pasa cuando el líder lo rechaza definitivamente. */
 export const ESTADO_RECHAZADO = 'Rechazado';
 /**
  * Estado final del desarrollo: el requerimiento aprobado ya se programó. Se mueve a
@@ -188,10 +190,9 @@ export async function seedCatalogsIfEmpty(): Promise<void> {
       }
 
       const defaultEstados = [
-        'Devuelto',
-        'En Revisión',
-        'Aprobado',
-        'Rechazado',
+        ESTADO_DEVUELTO,
+        ESTADO_APROBADO,
+        ESTADO_RECHAZADO,
         ESTADO_IMPLEMENTADO,
         // KAN-18: estado de espera. Nace aquí todo requerimiento nuevo y solo avanza
         // cuando el líder del equipo lo aprueba. `firestore.rules` compara este texto
@@ -522,7 +523,7 @@ export async function getEstados(): Promise<Estado[]> {
         for (const d of snap.docs) {
           const data = d.data();
           const nombre = (data.nombre_estado || '').trim().toLowerCase();
-          if (!nombre || vistos.has(nombre)) continue;
+          if (!nombre || nombre === 'en revisión' || nombre === 'en revision' || vistos.has(nombre)) continue;
           vistos.add(nombre);
           unicos.push({ id: d.id, nombre_estado: (data.nombre_estado as string) || '' });
         }

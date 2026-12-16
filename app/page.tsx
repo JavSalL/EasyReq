@@ -29,6 +29,7 @@ import {
   getNaturalezasProyecto,
   getColaboraciones,
   getColaboracionProyectos,
+  mapearColaboracionesPorProyecto,
   createColaboracion,
   vincularProyectoAColaboracion,
   desvincularProyectoDeColaboracion,
@@ -37,6 +38,7 @@ import {
   deleteProyecto,
   getRequerimientos,
   ESTADO_APROBADO,
+  ESTADO_DEVUELTO,
   ESTADO_PENDIENTE_APROBACION,
   ESTADO_RECHAZADO,
   getProyectoEquipos,
@@ -66,6 +68,7 @@ import {
 interface ConteoEstados {
   aprobados: number;
   pendientes: number;
+  devueltos: number;
   rechazados: number;
 }
 
@@ -77,11 +80,12 @@ interface ProyectoConStats extends Proyecto {
 
 /** Barra apilada de estados de los requerimientos; lo que no cae en los tres va en gris. */
 function BarraEstados({ conteo, total }: { conteo?: ConteoEstados; total: number }) {
-  const c = conteo ?? { aprobados: 0, pendientes: 0, rechazados: 0 };
+  const c = conteo ?? { aprobados: 0, pendientes: 0, devueltos: 0, rechazados: 0 };
   const partes = [
     { n: c.aprobados, clase: 'bg-success', nombre: 'aprobados' },
     { n: c.pendientes, clase: 'bg-syntax-3-line', nombre: 'pendientes de aprobación' },
-    { n: c.rechazados, clase: 'bg-danger', nombre: 'devueltos' },
+    { n: c.devueltos, clase: 'bg-warning', nombre: 'devueltos' },
+    { n: c.rechazados, clase: 'bg-danger', nombre: 'rechazados' },
   ];
   const resumen = total === 0
     ? 'Sin requerimientos todavía'
@@ -206,10 +210,11 @@ export default function Home() {
       reqs.forEach(r => {
         if (r.id_proyecto) {
           reqCountMap[r.id_proyecto] = (reqCountMap[r.id_proyecto] || 0) + 1;
-          const e = (estadosMap[r.id_proyecto] ??= { aprobados: 0, pendientes: 0, rechazados: 0 });
+          const e = (estadosMap[r.id_proyecto] ??= { aprobados: 0, pendientes: 0, devueltos: 0, rechazados: 0 });
           const nombre = r.estado?.nombre_estado;
           if (nombre === ESTADO_APROBADO) e.aprobados++;
           else if (nombre === ESTADO_PENDIENTE_APROBACION) e.pendientes++;
+          else if (nombre === ESTADO_DEVUELTO) e.devueltos++;
           else if (nombre === ESTADO_RECHAZADO) e.rechazados++;
         }
       });
@@ -221,13 +226,20 @@ export default function Home() {
         }
       });
 
+      const colabsPorProyecto = mapearColaboracionesPorProyecto(colabs, relColabs);
+
       const formatted: ProyectoConStats[] = projectsData
-        .map(p => ({
-          ...p,
-          requerimientos_count: reqCountMap[p.proyecto_id] || 0,
-          estados_count: estadosMap[p.proyecto_id],
-          equipos_count: peCountMap[p.proyecto_id] || 0,
-        }))
+        .map(p => {
+          const colaboracionesProyecto = colabsPorProyecto.get(p.proyecto_id) ?? [];
+          return {
+            ...p,
+            colaboraciones: colaboracionesProyecto,
+            en_colaboracion: Boolean(p.en_colaboracion || colaboracionesProyecto.length > 0),
+            requerimientos_count: reqCountMap[p.proyecto_id] || 0,
+            estados_count: estadosMap[p.proyecto_id],
+            equipos_count: peCountMap[p.proyecto_id] || 0,
+          };
+        })
         .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
 
       setProjects(formatted);

@@ -9,13 +9,14 @@ import {
   History,
   ListPlus,
   MessageSquare,
+  RotateCcw,
   Send,
   Trash2,
   XCircle,
 } from 'lucide-react';
 import type { Requerimiento } from '@/lib/database.types';
 import { fechaCompleta, fechaRelativa } from '@/lib/fechas';
-import { estaPendienteDeAprobacion, estaRechazado } from '@/lib/permisos';
+import { estaDevuelto, estaPendienteDeAprobacion, estaRechazado } from '@/lib/permisos';
 import { codigoDe } from '@/lib/requerimientos';
 import type { construirLeyendaSintaxis } from '@/lib/sintaxis-requerimiento';
 import {
@@ -34,9 +35,9 @@ import { btnIcono } from '@/components/ui/estilos';
 // que es justo cuando hay que hacerlo.
 const COLORES_ESTADO: Array<[string, string]> = [
   ['Aprobado', 'bg-success-subtle text-success border-success-line'],
+  ['Devuelto', 'bg-warning-subtle text-warning border-warning-line'],
   ['Rechazado', 'bg-danger-subtle text-danger border-danger-line'],
   ['Pendiente de aprobación', 'bg-warning-subtle text-warning border-warning-line'],
-  ['En Revisión', 'bg-warning-subtle text-warning border-warning-line'],
   ['Implementado', 'bg-brand-subtle text-brand-text border-brand-line'],
   ['Borrador', 'bg-sunken text-ink-muted border-line'],
 ];
@@ -60,6 +61,7 @@ interface PropsFilaRequerimiento {
   puedeReenviar: boolean;
   puedeComentar: boolean;
   puedeAbrirEditor: boolean;
+  puedeEliminar: boolean;
   puedeMarcarImplementado: boolean;
   puedeReabrir: boolean;
   nombreEquipo: string | null;
@@ -73,7 +75,7 @@ interface PropsFilaRequerimiento {
   onVerLogs: (req: Requerimiento) => void;
   onInsertarDespues: (req: Requerimiento) => void;
   onEliminar: (req: Requerimiento) => void;
-  onDecision: (req: Requerimiento, decision: 'aprobar' | 'rechazar') => void;
+  onDecision: (req: Requerimiento, decision: 'aprobar' | 'devolver' | 'rechazar') => void;
   onReenviar: (req: Requerimiento) => void;
   onAbrirComentarios: (req: Requerimiento) => void;
   onEditar: (req: Requerimiento) => void;
@@ -94,6 +96,7 @@ export default function FilaRequerimiento({
   puedeReenviar,
   puedeComentar,
   puedeAbrirEditor,
+  puedeEliminar,
   puedeMarcarImplementado,
   puedeReabrir,
   nombreEquipo,
@@ -148,12 +151,14 @@ export default function FilaRequerimiento({
         onSelect: () => onInsertarDespues(req),
       });
     }
-    accionesMenu.push({
-      etiqueta: 'Eliminar',
-      icono: <Trash2 size={16} />,
-      onSelect: () => onEliminar(req),
-      peligro: true,
-    });
+    if (puedeEliminar) {
+      accionesMenu.push({
+        etiqueta: 'Eliminar',
+        icono: <Trash2 size={16} />,
+        onSelect: () => onEliminar(req),
+        peligro: true,
+      });
+    }
   }
 
   return (
@@ -202,12 +207,15 @@ export default function FilaRequerimiento({
               Esperando al líder de {nombreEquipo ?? 'su equipo'}
             </span>
           )}
-          {estaRechazado(req.estado?.nombre_estado) && (
+          {estaDevuelto(req.estado?.nombre_estado) && (
             <span className="text-ink-subtle">
               {req.id_autor === uid
                 ? 'Corrígelo y vuelve a enviarlo'
-                : 'Corregido por su autor, pendiente de reenvío'}
+                : 'Devuelto a su autor para corrección'}
             </span>
+          )}
+          {estaRechazado(req.estado?.nombre_estado) && (
+            <span className="text-ink-subtle">Rechazado definitivamente</span>
           )}
         </div>
 
@@ -291,9 +299,17 @@ export default function FilaRequerimiento({
               <Check size={16} />
             </button>
             <button
-              onClick={() => onDecision(req, 'rechazar')}
-              title="Devolver requerimiento"
+              onClick={() => onDecision(req, 'devolver')}
+              title="Devolver requerimiento para corrección"
               aria-label={`Devolver requerimiento ${codigo ?? ''}`.trim()}
+              className={`${btnIcono} text-warning`}
+            >
+              <RotateCcw size={16} />
+            </button>
+            <button
+              onClick={() => onDecision(req, 'rechazar')}
+              title="Rechazar requerimiento definitivamente"
+              aria-label={`Rechazar requerimiento ${codigo ?? ''}`.trim()}
               className={`${btnIcono} text-danger`}
             >
               <XCircle size={16} />

@@ -28,7 +28,10 @@ import {
   getMiembrosEquipo,
   getMiembroProyectoEquipoDocId,
 } from './equipos-service';
-import { getColaboracionProyectoId } from './colaboraciones-service';
+import {
+  getColaboracionProyectoId,
+  getColaboracionesDeProyecto,
+} from './colaboraciones-service';
 import { eliminarContextoDeProyecto } from './contexto-service';
 import {
   asegurarAccesoComentariosProyecto,
@@ -88,10 +91,11 @@ export async function getProyectoById(id: string): Promise<Proyecto | null> {
     const snap = await getDoc(doc(db, 'proyecto', id));
     if (!snap.exists()) return null;
     const data = snap.data();
-    const [tipos, estadosProyecto, naturalezasProyecto] = await Promise.all([
+    const [tipos, estadosProyecto, naturalezasProyecto, colaboraciones] = await Promise.all([
       data.id_tipo_sistema ? getTiposSistema() : Promise.resolve([]),
       data.id_estado_proyecto ? getEstadosProyecto() : Promise.resolve([]),
       data.id_naturaleza_proyecto ? getNaturalezasProyecto() : Promise.resolve([]),
+      getColaboracionesDeProyecto(id),
     ]);
     const tipo = tipos.find(t => t.id === data.id_tipo_sistema) || null;
     const idEstadoProyecto = (data.id_estado_proyecto as string | null | undefined) ?? null;
@@ -113,7 +117,8 @@ export async function getProyectoById(id: string): Promise<Proyecto | null> {
       estado_proyecto: estadoProyecto,
       id_naturaleza_proyecto: idNaturalezaProyecto,
       naturaleza_proyecto: naturalezaProyecto,
-      en_colaboracion: Boolean(data.en_colaboracion),
+      en_colaboracion: Boolean(data.en_colaboracion || colaboraciones.length > 0),
+      colaboraciones,
       id_creador: (data.id_creador as string | null | undefined) ?? null,
       ids_miembros: Array.isArray(data.ids_miembros) ? data.ids_miembros : [],
       created_at: data.created_at || new Date().toISOString(),

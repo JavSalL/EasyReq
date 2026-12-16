@@ -11,6 +11,7 @@ import { MENSAJE_SIN_PERMISOS } from './errores';
 import {
   ESTADO_PENDIENTE_APROBACION,
   ESTADO_APROBADO,
+  ESTADO_DEVUELTO,
   ESTADO_IMPLEMENTADO,
   ESTADO_RECHAZADO
 } from './services/catalogos-service';
@@ -66,7 +67,12 @@ export function estaPendienteDeAprobacion(estadoNombre: string | null | undefine
   return estadoNombre === ESTADO_PENDIENTE_APROBACION;
 }
 
-/** ¿Está en "Rechazado", y por tanto se puede corregir y reenviar? */
+/** ¿Está en "Devuelto" para que su autor lo corrija y reenvíe? */
+export function estaDevuelto(estadoNombre: string | null | undefined): boolean {
+  return estadoNombre === ESTADO_DEVUELTO;
+}
+
+/** ¿Está en "Rechazado" de forma definitiva? */
 export function estaRechazado(estadoNombre: string | null | undefined): boolean {
   return estadoNombre === ESTADO_RECHAZADO;
 }
@@ -122,50 +128,64 @@ export function puedeEditarRequerimiento(esAutor: boolean): boolean {
 }
 
 /**
- * ¿Puede este autor devolver su requerimiento rechazado al flujo? Regla:
+ * ¿Puede este autor devolver su requerimiento a aprobación? Regla:
  * `esReenvioDelAutor` avanzando a "Pendiente de aprobación".
  *
- * Es el paso que cierra el ciclo: corregir y reenviar. Solo el autor y solo desde
- * "Rechazado". Reenviar algo que ya está en espera no hace nada, y hacerlo desde
- * "Aprobado" sería intentar deshacer una aprobación sin que el líder la vuelva a ver.
+ * Es el paso que cierra el ciclo tras una devolución: corregir y reenviar. Solo el
+ * autor y solo desde "Devuelto". Un requerimiento "Rechazado" es rechazo definitivo
+ * y no se reenvía.
  */
 export function puedeReenviarRequerimiento(
   esAutor: boolean,
   estadoNombre: string | null | undefined
 ): boolean {
-  return esAutor && estaRechazado(estadoNombre);
+  return esAutor && estaDevuelto(estadoNombre);
 }
 
 /**
  * ¿Puede marcar este requerimiento como implementado? Regla:
  * `esEdicionEnFlujoNormal`.
  *
- * Basta con ser miembro activo del proyecto o del equipo del requerimiento: no es
- * una decisión de aprobación, es dejar constancia de que el desarrollo terminó. El
- * ticket lo abre a Desarrollador, Tester QA y Líder, y hoy el repositorio no tiene
- * roles enchufados a esta vista; la membresía es la puerta que sí existe y la que
- * replica la regla. Solo desde "Aprobado": un pendiente aún no se ha aprobado y un
+ * Solo el líder del equipo del requerimiento o el creador del proyecto, y
+ * únicamente desde "Aprobado": un pendiente aún no se ha aprobado y un
  * rechazado no ha entrado al desarrollo.
  */
 export function puedeMarcarImplementado(
-  esMiembroProyecto: boolean,
+  puedeGestionarAprobado: boolean,
   estadoNombre: string | null | undefined
 ): boolean {
-  return esMiembroProyecto && estaAprobado(estadoNombre);
+  return puedeGestionarAprobado && estaAprobado(estadoNombre);
 }
 
 /**
  * ¿Puede reabrir este requerimiento? Regla: `esEdicionEnFlujoNormal`.
  *
- * Misma puerta que marcar como implementado, y solo desde "Implementado". El
- * aprobador original se conserva: reabrir no deshace la aprobación, solo devuelve
- * el requerimiento al estado del que salió.
+ * Misma puerta que marcar como implementado (líder del equipo o creador del
+ * proyecto), y solo desde "Implementado". El aprobador original se conserva:
+ * reabrir no deshace la aprobación, solo devuelve el requerimiento a "Aprobado".
  */
 export function puedeReabrirRequerimiento(
-  esMiembroProyecto: boolean,
+  puedeGestionarAprobado: boolean,
   estadoNombre: string | null | undefined
 ): boolean {
-  return esMiembroProyecto && estaImplementado(estadoNombre);
+  return puedeGestionarAprobado && estaImplementado(estadoNombre);
+}
+
+/**
+ * ¿Puede eliminar este requerimiento? Regla: `allow delete` en `requerimiento`.
+ *
+ * El líder del equipo del requerimiento o el creador del proyecto pueden eliminarlo
+ * en cualquier estado; el autor solo mientras esté en el ciclo de aprobación
+ * editable ("Pendiente de aprobación" o "Devuelto"). En "Aprobado", "Implementado"
+ * y "Rechazado" los integrantes sin rol de líder/creador no pueden eliminarlo.
+ */
+export function puedeEliminarRequerimiento(
+  puedeGestionarAprobado: boolean,
+  esAutor: boolean,
+  estadoNombre: string | null | undefined
+): boolean {
+  if (puedeGestionarAprobado) return true;
+  return esAutor && (estaPendienteDeAprobacion(estadoNombre) || estaDevuelto(estadoNombre));
 }
 
 // ==========================================
